@@ -5,7 +5,7 @@ import (
 	"net"
 	"testing"
 
-	"github.com/QuantumNous/nak/proxy"
+	"github.com/shenwei322/nak/proxy"
 )
 
 // testLogger discards log output so test runs stay readable.

@@ -15,7 +15,7 @@ import (
 	uuidlib "github.com/gofrs/uuid/v5"
 	"github.com/quic-go/quic-go"
 
-	"github.com/QuantumNous/nak/config"
+	"github.com/shenwei322/nak/config"
 )
 
 // TUIC v5 wire constants. The command head is a version byte followed by a type,

@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/QuantumNous/nak/config"
-	"github.com/QuantumNous/nak/proxy"
+	"github.com/shenwei322/nak/config"
+	"github.com/shenwei322/nak/proxy"
 )
 
 // deadEndDialer accepts the dial and immediately returns a connection that never

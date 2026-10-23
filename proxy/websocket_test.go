@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/QuantumNous/nak/config"
+	"github.com/shenwei322/nak/config"
 )
 
 // echoUpgrader accepts a WebSocket connection and echoes binary frames back. It

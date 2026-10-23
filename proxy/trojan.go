@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/QuantumNous/nak/config"
+	"github.com/shenwei322/nak/config"
 )
 
 // trojanDialer carries traffic through a Trojan node, which is TLS with a

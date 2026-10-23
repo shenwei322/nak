@@ -1,6 +1,6 @@
 [Unit]
 Description=nak — Narrow AI Kernel (per-region SOCKS exits)
-Documentation=https://github.com/QuantumNous/nak
+Documentation=https://github.com/shenwei322/nak
 After=network-online.target
 Wants=network-online.target
 

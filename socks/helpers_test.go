@@ -1,7 +1,7 @@
 package socks
 
 import (
-	"github.com/QuantumNous/nak/region"
+	"github.com/shenwei322/nak/region"
 )
 
 // testLogger discards log output so test runs stay readable.

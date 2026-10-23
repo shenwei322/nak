@@ -14,7 +14,7 @@ import (
 	"github.com/metacubex/sing-vmess/vless"
 	M "github.com/metacubex/sing/common/metadata"
 
-	"github.com/QuantumNous/nak/config"
+	"github.com/shenwei322/nak/config"
 )
 
 // vlessDialer carries traffic through a VLESS node.

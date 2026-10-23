@@ -26,11 +26,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/QuantumNous/nak/config"
-	"github.com/QuantumNous/nak/control"
-	"github.com/QuantumNous/nak/proxy"
-	"github.com/QuantumNous/nak/region"
-	"github.com/QuantumNous/nak/socks"
+	"github.com/shenwei322/nak/config"
+	"github.com/shenwei322/nak/control"
+	"github.com/shenwei322/nak/proxy"
+	"github.com/shenwei322/nak/region"
+	"github.com/shenwei322/nak/socks"
 )
 
 func main() {

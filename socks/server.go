@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/QuantumNous/nak/region"
+	"github.com/shenwei322/nak/region"
 )
 
 // Server forwards one region's traffic.

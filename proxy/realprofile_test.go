@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/QuantumNous/nak/config"
+	"github.com/shenwei322/nak/config"
 )
 
 // TestBuildRealProfileLoadsEveryNode is the check that matters before deployment:

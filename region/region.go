@@ -19,8 +19,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/QuantumNous/nak/config"
-	"github.com/QuantumNous/nak/proxy"
+	"github.com/shenwei322/nak/config"
+	"github.com/shenwei322/nak/proxy"
 )
 
 // Endpoint is one region's inbound listener.

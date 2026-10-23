@@ -10,9 +10,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/QuantumNous/nak/config"
-	"github.com/QuantumNous/nak/proxy"
-	"github.com/QuantumNous/nak/region"
+	"github.com/shenwei322/nak/config"
+	"github.com/shenwei322/nak/proxy"
+	"github.com/shenwei322/nak/region"
 )
 
 // newTestServer builds a controller over one region so the API contract can be

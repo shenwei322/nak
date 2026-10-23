@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/QuantumNous/nak/config"
+	"github.com/shenwei322/nak/config"
 )
 
 // socks5Dialer forwards through a SOCKS5 upstream, which is how this kernel

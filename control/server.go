@@ -16,9 +16,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/QuantumNous/nak/config"
-	"github.com/QuantumNous/nak/proxy"
-	"github.com/QuantumNous/nak/region"
+	"github.com/shenwei322/nak/config"
+	"github.com/shenwei322/nak/proxy"
+	"github.com/shenwei322/nak/region"
 )
 
 // regionGroupPrefix marks a proxy group as one of this kernel's region exits,
