@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/shenwei322/nak/admin"
 	"github.com/shenwei322/nak/config"
 	"github.com/shenwei322/nak/proxy"
 	"github.com/shenwei322/nak/region"
@@ -37,7 +38,9 @@ func newTestServer(t *testing.T) *Server {
 		},
 	}))
 
-	return NewServer(manager, registry, testLogger{}, config.Settings{})
+	server, err := NewServer(manager, registry, nil, testLogger{}, config.Settings{})
+	require.NoError(t, err)
+	return server
 }
 
 func get(t *testing.T, server *Server, path string) *httptest.ResponseRecorder {
@@ -63,7 +66,7 @@ func TestProxiesReportsRegionGroupWithPort(t *testing.T) {
 			Type  string   `json:"type"`
 		} `json:"proxies"`
 	}
-	require.NoError(t, decodeBody(recorder, &payload))
+	require.NoError(t, decodeResponse(recorder, &payload))
 
 	group, ok := payload.Proxies["region-US-7901"]
 	require.True(t, ok, "region group missing from /proxies")
@@ -91,7 +94,7 @@ func TestProxiesReportsActiveNode(t *testing.T) {
 			Alive bool   `json:"alive"`
 		} `json:"proxies"`
 	}
-	require.NoError(t, decodeBody(recorder, &before))
+	require.NoError(t, decodeResponse(recorder, &before))
 
 	group := before.Proxies["region-US-7901"]
 	assert.Empty(t, group.Now, "an unmeasured region must not name an active node")
@@ -129,7 +132,8 @@ func TestProxiesReportsAliveAfterSuccessfulSweep(t *testing.T) {
 	defer cancel()
 	manager.StartHealthChecks(ctx)
 
-	controller := NewServer(manager, registry, testLogger{}, config.Settings{})
+	controller, err := NewServer(manager, registry, nil, testLogger{}, config.Settings{})
+	require.NoError(t, err)
 
 	require.Eventually(t, func() bool {
 		recorder := httptest.NewRecorder()
@@ -141,7 +145,7 @@ func TestProxiesReportsAliveAfterSuccessfulSweep(t *testing.T) {
 				Alive bool   `json:"alive"`
 			} `json:"proxies"`
 		}
-		if err := decodeBody(recorder, &payload); err != nil {
+		if err := decodeResponse(recorder, &payload); err != nil {
 			return false
 		}
 		group := payload.Proxies["region-US-7901"]
@@ -162,7 +166,7 @@ func TestConfigsListsListeners(t *testing.T) {
 			Address string `json:"address"`
 		} `json:"listeners"`
 	}
-	require.NoError(t, decodeBody(recorder, &payload))
+	require.NoError(t, decodeResponse(recorder, &payload))
 	require.Len(t, payload.Listeners, 1)
 	assert.Equal(t, "US", payload.Listeners[0].Region)
 	assert.Equal(t, 7901, payload.Listeners[0].Port)
@@ -175,4 +179,35 @@ func TestRejectsNonGetRequests(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	server.http.Handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/proxies", nil))
 	assert.Equal(t, http.StatusMethodNotAllowed, recorder.Code)
+}
+
+// TestNewServerRefusesOpenWritesOnPublicBind is the guard that keeps a routable
+// controller from accepting anonymous reconfiguration.
+func TestNewServerRefusesOpenWritesOnPublicBind(t *testing.T) {
+	registry := proxy.NewRegistry()
+	registry.Add([]proxy.Dialer{&stubDialer{name: "node-a"}})
+
+	manager := region.NewManager(registry, testLogger{}, config.Settings{})
+	require.NoError(t, manager.Initialize(&config.Profile{
+		Proxies: []config.ProxyEntry{{Name: "node-a", Type: "socks5", Server: "203.0.113.1", Port: 1080}},
+		ProxyGroups: []config.ProxyGroup{
+			{Name: "region-US-7901", Type: "url-test", Proxies: []string{"node-a"}},
+		},
+		Listeners: []config.Listener{
+			{Name: "in-us", Type: "socks", Port: 7901, Listen: "127.0.0.1", Proxy: "region-US-7901"},
+		},
+	}))
+
+	adminManager := admin.NewManager("", registry, manager)
+
+	_, err := NewServer(manager, registry, adminManager, testLogger{}, config.Settings{ExternalController: "0.0.0.0:9091"})
+	require.Error(t, err, "a public bind without a secret must be refused")
+	assert.Contains(t, err.Error(), "needs a secret")
+
+	// The same address with a secret is allowed, and loopback without one is too.
+	_, err = NewServer(manager, registry, adminManager, testLogger{}, config.Settings{ExternalController: "0.0.0.0:9091", Secret: "s3cret"})
+	require.NoError(t, err)
+
+	_, err = NewServer(manager, registry, adminManager, testLogger{}, config.Settings{ExternalController: "127.0.0.1:9091"})
+	require.NoError(t, err)
 }

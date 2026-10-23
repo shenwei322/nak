@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -97,7 +98,13 @@ func buildOne(entry config.ProxyEntry) (Dialer, error) {
 
 // Registry maps node names to dialers and keeps per-node failure state so a
 // region can skip a node that just refused a connection.
+//
+// The registry is written at startup and again whenever an operator adds or
+// removes a node through the control API, while every forwarded connection reads
+// it concurrently. The mutex covers the maps; per-node health uses atomics so the
+// hot path stays lock-free.
 type Registry struct {
+	mu     sync.RWMutex
 	byName map[string]Dialer
 	order  []string
 	health map[string]*nodeHealth
@@ -116,33 +123,63 @@ func NewRegistry() *Registry {
 	}
 }
 
-// Add registers dialers under their names.
+// Add registers dialers under their names, replacing any dialer that already
+// holds the same name so an edited node takes effect without a restart.
 func (r *Registry) Add(dialers []Dialer) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
 	for _, dialer := range dialers {
 		name := dialer.Name()
-		if _, exists := r.byName[name]; exists {
-			continue
+		if _, exists := r.byName[name]; !exists {
+			r.order = append(r.order, name)
 		}
 		r.byName[name] = dialer
-		r.order = append(r.order, name)
-		r.health[name] = &nodeHealth{}
+		if _, exists := r.health[name]; !exists {
+			r.health[name] = &nodeHealth{}
+		}
 	}
+}
+
+// Remove unregisters a node and forgets its health state.
+func (r *Registry) Remove(name string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if _, exists := r.byName[name]; !exists {
+		return false
+	}
+	delete(r.byName, name)
+	delete(r.health, name)
+	for index, existing := range r.order {
+		if existing == name {
+			r.order = append(r.order[:index], r.order[index+1:]...)
+			break
+		}
+	}
+	return true
 }
 
 // Lookup returns the dialer registered for name.
 func (r *Registry) Lookup(name string) (Dialer, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	dialer, ok := r.byName[name]
 	return dialer, ok
 }
 
-// Names lists registered nodes in profile order.
+// Names lists registered nodes in insertion order.
 func (r *Registry) Names() []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	return append([]string(nil), r.order...)
 }
 
 // Health returns the failure tracker for a node, creating it on first use so a
 // node referenced only by a group still records state.
 func (r *Registry) Health(name string) *nodeHealth {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if health, ok := r.health[name]; ok {
 		return health
 	}

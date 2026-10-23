@@ -59,10 +59,14 @@ type Manager struct {
 type Region struct {
 	Name      string
 	Port      int
-	Members   []string
 	Target    string
 	Interval  time.Duration
 	Tolerance int
+
+	// membersMu guards Members, which an operator can replace while connections
+	// are being forwarded through this region.
+	membersMu sync.RWMutex
+	Members   []string
 
 	// active is the index of the node currently preferred.
 	active atomic.Int32
@@ -198,6 +202,87 @@ func (m *Manager) Regions() []*Region {
 	return out
 }
 
+// SelectNode pins a region to one of its members, which is what an operator does
+// when they want a specific exit rather than the fastest one.
+//
+// The selection is advisory in the sense that failover still applies: if the
+// pinned node stops working, Acquire moves on to the next member instead of
+// dropping the connection. Pinning therefore expresses preference, not a hard
+// constraint that would take a region down.
+func (m *Manager) SelectNode(label string, node string) error {
+	region, ok := m.Region(label)
+	if !ok {
+		return fmt.Errorf("unknown region %q", label)
+	}
+
+	region.membersMu.RLock()
+	members := append([]string(nil), region.Members...)
+	region.membersMu.RUnlock()
+
+	for index, member := range members {
+		if member != node {
+			continue
+		}
+		region.active.Store(int32(index))
+		// A manually chosen node must be usable immediately, so clear the cooldown
+		// that a previous failure may have set.
+		m.registry.ReportSuccess(node)
+		return nil
+	}
+	return fmt.Errorf("node %q is not a member of region %q", node, label)
+}
+
+// ActiveNode reports which member a region currently prefers.
+func (m *Manager) ActiveNode(label string) (string, bool) {
+	region, ok := m.Region(label)
+	if !ok {
+		return "", false
+	}
+	region.membersMu.RLock()
+	defer region.membersMu.RUnlock()
+	index := int(region.active.Load())
+	if index < 0 || index >= len(region.Members) {
+		return "", false
+	}
+	return region.Members[index], true
+}
+
+// SetRegionMembers replaces a region's candidate list, which lets an operator
+// add or drop nodes without editing the profile and restarting.
+//
+// The replacement is rejected when it would leave the region with nothing
+// dialable, because a region with no members is a listener that can only fail.
+func (m *Manager) SetRegionMembers(label string, nodes []string) error {
+	region, ok := m.Region(label)
+	if !ok {
+		return fmt.Errorf("unknown region %q", label)
+	}
+
+	dialable := dialableMembers(nodes, m.registry)
+	if len(dialable) == 0 {
+		return fmt.Errorf("region %q would have no dialable members", label)
+	}
+
+	region.membersMu.Lock()
+	region.Members = dialable
+	region.membersMu.Unlock()
+
+	// The previous index may now point at a different node, so reset it and let
+	// the next sweep or connection pick again.
+	region.active.Store(0)
+
+	m.mu.Lock()
+	for index := range m.endpoints {
+		if m.endpoints[index].Region == label {
+			m.endpoints[index].Members = dialable
+			break
+		}
+	}
+	m.mu.Unlock()
+
+	return nil
+}
+
 // StartHealthChecks runs a lazy sweep per region until ctx is cancelled.
 func (m *Manager) StartHealthChecks(ctx context.Context) {
 	for _, region := range m.Regions() {
@@ -237,9 +322,15 @@ func (m *Manager) sweep(ctx context.Context, region *Region) {
 		ok      bool
 	}
 
-	results := make([]result, len(region.Members))
+	// Snapshot the member list once so a concurrent SetRegionMembers cannot make
+	// the results slice and the loop disagree about length.
+	region.membersMu.RLock()
+	members := append([]string(nil), region.Members...)
+	region.membersMu.RUnlock()
+
+	results := make([]result, len(members))
 	var waitGroup sync.WaitGroup
-	for index, member := range region.Members {
+	for index, member := range members {
 		waitGroup.Go(func() {
 			latency, ok := m.measure(ctx, region, member)
 			results[index] = result{name: member, latency: latency, ok: ok}
@@ -363,7 +454,12 @@ func (m *Manager) Acquire(ctx context.Context, region *Region, address string) (
 // acquireConn holds the selection loop, so Acquire can guarantee the in-flight
 // counter is balanced on every path.
 func (m *Manager) acquireConn(ctx context.Context, region *Region, address string) (net.Conn, string, error) {
-	members := region.Members
+	region.membersMu.RLock()
+	members := append([]string(nil), region.Members...)
+	region.membersMu.RUnlock()
+	if len(members) == 0 {
+		return nil, "", fmt.Errorf("region %q has no members", region.Name)
+	}
 	active := int(region.active.Load())
 
 	// Each attempt gets its own budget. Without one, a node that accepts a TCP
@@ -448,11 +544,15 @@ func (m *Manager) Snapshots() []Snapshot {
 		// merely that an index exists. Reporting a region as alive because it has a
 		// member would tell the gateway to route traffic into a dead exit, which is
 		// worse than reporting it down.
+		region.membersMu.RLock()
+		members := append([]string(nil), region.Members...)
+		region.membersMu.RUnlock()
+
 		active := int(region.active.Load())
 		now := ""
 		alive := false
-		if active >= 0 && active < len(region.Members) && region.lastCheck.Load() != 0 {
-			candidate := region.Members[active]
+		if active >= 0 && active < len(members) && region.lastCheck.Load() != 0 {
+			candidate := members[active]
 			// A node cooling down from a failure is not alive regardless of index.
 			if m.registry.HealthOf(candidate).CoolUntil <= time.Now().Unix() {
 				now = candidate
@@ -464,10 +564,10 @@ func (m *Manager) Snapshots() []Snapshot {
 			Region:   region.Name,
 			Port:     region.Port,
 			URL:      fmt.Sprintf("socks5h://127.0.0.1:%d", region.Port),
-			Nodes:    len(region.Members),
+			Nodes:    len(members),
 			Alive:    alive,
 			Now:      now,
-			Members:  region.Members,
+			Members:  members,
 			InFlight: region.inFlight.Load(),
 		})
 	}

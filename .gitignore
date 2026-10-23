@@ -14,3 +14,6 @@ sub.yaml
 *.log
 e2e-out.txt
 e2e-err.txt
+
+# Operator edits written next to a profile at runtime
+*.override.yaml

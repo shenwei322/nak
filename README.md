@@ -28,8 +28,9 @@ difference, not an oversight. If a deployment needs any of them, use mihomo.
 | `proxy/` | One dialer per node protocol: `vless`, `tuic`, `trojan`, `socks5`, `http` |
 | `region/` | Region groups, health checking, failover selection |
 | `socks/` | Inbound SOCKS5 server, one per region |
-| `control/` | Read-only HTTP endpoints the gateway polls |
-| `testdata/` | Offline fixtures used by tests and the end-to-end script |
+| `admin/` | Operator edits: add, remove, and pin nodes, with persistence |
+| `control/` | HTTP endpoints the gateway and the console use |
+| `testdata/` | Offline fixtures used by tests and the end-to-end scripts |
 
 ## Region contract
 
@@ -42,8 +43,39 @@ name, which keeps the two sides from drifting.
 
 ## Control endpoints
 
-`GET /proxies` reports each region's members, the selected node, and whether it is
-alive. `GET /configs` lists listeners. `GET /version` reports `nak/1.0`.
+Read-only, safe to expose to a monitoring caller:
+
+| Endpoint | Reports |
+| --- | --- |
+| `GET /proxies` | Each region's members, selected node, and liveness |
+| `GET /configs` | Listeners |
+| `GET /version` | `nak/1.0` and uptime |
+
+Writable, for the console:
+
+| Endpoint | Does |
+| --- | --- |
+| `GET /nodes` | Lists every node, its regions, and its failure state |
+| `POST /nodes` | Adds a node, optionally appending it to a region |
+| `DELETE /nodes?name=` | Removes a node and its memberships |
+| `POST /nodes/select` | Pins a region to one of its members |
+| `POST /regions/members` | Replaces a region's member list |
+
+Writes require `secret` in the profile, sent as `Authorization: Bearer <secret>`.
+The kernel refuses to start with a writable API, no secret, and a controller bound
+to a routable address, because an open reconfiguration port is a foothold rather
+than a feature. A loopback bind may omit the secret.
+
+Operator edits persist to `override-path` (default `<profile>.override.yaml`) and
+are replayed at startup. The profile stays the provider's source of truth; the
+override records only what an operator changed. A node the operator created
+survives a profile refresh, and a subscription node the operator removed stays
+removed.
+
+Two invariants are enforced rather than merely documented: a region cannot be left
+with no dialable members, and pinning a node expresses preference — failover still
+moves off it if it stops working, so a pinned dead node degrades a region instead
+of killing it.
 
 ## Building
 
@@ -57,6 +89,8 @@ TARGET_OS=linux TARGET_ARCH=amd64 ./build.sh
 ```sh
 go test ./...              # unit and offline end-to-end
 python e2e_check.py        # drives real traffic through the built binary
+python admin_e2e.py        # exercises the writable API and proves traffic follows
+python contract_check.py   # verifies the /proxies payload new-api parses
 ```
 
 `proxy/realprofile_test.go` reads `testdata/prod-sub.yaml` when it exists and skips

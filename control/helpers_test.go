@@ -40,6 +40,6 @@ func (d *forwardingDialer) DialContext(ctx context.Context, _ string) (net.Conn,
 }
 
 // decodeBody reads a JSON response body into target.
-func decodeBody(recorder *httptest.ResponseRecorder, target any) error {
+func decodeResponse(recorder *httptest.ResponseRecorder, target any) error {
 	return json.Unmarshal(recorder.Body.Bytes(), target)
 }

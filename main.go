@@ -26,6 +26,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/shenwei322/nak/admin"
 	"github.com/shenwei322/nak/config"
 	"github.com/shenwei322/nak/control"
 	"github.com/shenwei322/nak/proxy"
@@ -99,17 +100,31 @@ func run(configPath string) error {
 	// kernel without one still forwards traffic.
 	var controllerServer *control.Server
 	if address := strings.TrimSpace(settings.ExternalController); address != "" {
+		// Operator edits live in an override file so they survive a restart without
+		// rewriting the subscription profile the provider owns.
+		overridePath := settings.OverridePath
+		if overridePath == "" {
+			overridePath = configPath + ".override.yaml"
+		}
+		adminManager := admin.NewManager(overridePath, registry, regions)
+		if err := adminManager.Load(); err != nil {
+			return fmt.Errorf("load override: %w", err)
+		}
+
 		controllerListener, err := net.Listen("tcp", address)
 		if err != nil {
 			return fmt.Errorf("controller listen %s: %w", address, err)
 		}
-		controllerServer = control.NewServer(regions, registry, logger, settings)
+		controllerServer, err = control.NewServer(regions, registry, adminManager, logger, settings)
+		if err != nil {
+			return err
+		}
 		go func() {
 			if serveErr := controllerServer.Serve(controllerListener); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 				logger.Error("controller stopped", "error", serveErr)
 			}
 		}()
-		logger.Info("controller listening", "address", address)
+		logger.Info("controller listening", "address", address, "override", overridePath)
 	}
 
 	<-ctx.Done()

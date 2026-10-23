@@ -20,7 +20,13 @@ var builtinTargets = []string{"DIRECT", "REJECT", "PASS", "COMPATIBLE"}
 
 // Profile is the parsed form of a subscription profile.
 type Profile struct {
-	ExternalController      string       `yaml:"external-controller"`
+	ExternalController string `yaml:"external-controller"`
+	// Secret authenticates controller writes. The console sends it as a bearer
+	// token; an empty value leaves writes open, which is only safe on loopback.
+	Secret string `yaml:"secret"`
+	// OverridePath is where the kernel stores operator edits, defaulting to a
+	// file beside the profile.
+	OverridePath            string       `yaml:"override-path"`
 	LogLevel                string       `yaml:"log-level"`
 	Proxies                 []ProxyEntry `yaml:"proxies"`
 	ProxyGroups             []ProxyGroup `yaml:"proxy-groups"`
@@ -129,6 +135,12 @@ type Listener struct {
 // Settings holds the process-level options the kernel honors.
 type Settings struct {
 	ExternalController string
+	// Secret authenticates controller write requests. An empty secret leaves the
+	// API read-only-safe only when the controller is bound to loopback, so the
+	// kernel rejects an open write surface on a public bind.
+	Secret string
+	// OverridePath is where operator edits are persisted.
+	OverridePath string
 	// LogLevel is the verbosity the profile asked for.
 	LogLevel slog.Level
 	// HealthCheckInterval is how often a region re-tests its nodes.
@@ -194,6 +206,8 @@ func Load(path string) (*Profile, error) {
 func (p *Profile) Settings() Settings {
 	settings := Settings{
 		ExternalController: strings.TrimSpace(p.ExternalController),
+		Secret:             strings.TrimSpace(p.Secret),
+		OverridePath:       strings.TrimSpace(p.OverridePath),
 		LogLevel:           parseLogLevel(p.LogLevel),
 		// Thirty-four nodes on a short cycle is steady background load. A longer
 		// interval with lazy groups keeps failover useful without constant work.

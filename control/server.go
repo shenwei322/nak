@@ -1,21 +1,24 @@
-// Package control exposes the small HTTP API the gateway uses to discover
-// regions.
+// Package control exposes the HTTP API the gateway and the console use.
 //
-// It deliberately implements only the endpoints new-api reads. A full kernel
-// controller has dozens of routes for switching nodes and editing config at
-// runtime; this one reports state and nothing else, which keeps the surface a
-// monitoring caller cannot misuse.
+// The read endpoints report what the kernel is doing. The write endpoints let an
+// operator add a node, drop a node, pin a region to a node, or rewrite a region's
+// members. Writes require the shared secret when one is configured, because a
+// listener that any local process can reconfigure is a foothold rather than a
+// feature.
 package control
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/shenwei322/nak/admin"
 	"github.com/shenwei322/nak/config"
 	"github.com/shenwei322/nak/proxy"
 	"github.com/shenwei322/nak/region"
@@ -29,6 +32,7 @@ const regionGroupPrefix = "region-"
 type Server struct {
 	manager  *region.Manager
 	registry *proxy.Registry
+	admin    *admin.Manager
 	settings config.Settings
 	logger   interface {
 		Debug(msg string, args ...any)
@@ -41,13 +45,25 @@ type Server struct {
 // NewServer returns a controller bound to the given manager. The caller owns
 // the listener so a bind failure is reported before the kernel announces itself
 // as ready.
-func NewServer(manager *region.Manager, registry *proxy.Registry, logger interface {
+//
+// adminManager may be nil, which keeps the API read-only for a deployment that
+// does not want remote reconfiguration.
+func NewServer(manager *region.Manager, registry *proxy.Registry, adminManager *admin.Manager, logger interface {
 	Debug(msg string, args ...any)
 	Warn(msg string, args ...any)
-}, settings config.Settings) *Server {
+}, settings config.Settings) (*Server, error) {
+	// A writable API without a secret is only safe where nothing else can reach
+	// it. Binding it to a routable address would hand reconfiguration to anyone
+	// who can open a socket, so refuse the combination instead of trusting the
+	// operator to notice.
+	if adminManager != nil && settings.Secret == "" && !isLoopbackBind(settings.ExternalController) {
+		return nil, fmt.Errorf("controller bound to %q needs a secret before writes are enabled", settings.ExternalController)
+	}
+
 	server := &Server{
 		manager:   manager,
 		registry:  registry,
+		admin:     adminManager,
 		settings:  settings,
 		logger:    logger,
 		startedAt: time.Now(),
@@ -59,6 +75,9 @@ func NewServer(manager *region.Manager, registry *proxy.Registry, logger interfa
 	mux.HandleFunc("/proxies", server.handleProxies)
 	mux.HandleFunc("/configs", server.handleConfigs)
 	mux.HandleFunc("/version", server.handleVersion)
+	mux.HandleFunc("/nodes", server.handleNodes)
+	mux.HandleFunc("/nodes/select", server.handleSelectNode)
+	mux.HandleFunc("/regions/members", server.handleRegionMembers)
 	mux.HandleFunc("/", server.handleRoot)
 
 	server.http = &http.Server{
@@ -66,7 +85,25 @@ func NewServer(manager *region.Manager, registry *proxy.Registry, logger interfa
 		ReadHeaderTimeout: 5 * time.Second,
 		WriteTimeout:      10 * time.Second,
 	}
-	return server
+	return server, nil
+}
+
+// isLoopbackBind reports whether a controller address is reachable only from this
+// host. An address without a host part binds every interface, which is the case
+// the secret requirement exists for.
+func isLoopbackBind(address string) bool {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(address))
+	if err != nil {
+		return false
+	}
+	if host == "" {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	parsed := net.ParseIP(host)
+	return parsed != nil && parsed.IsLoopback()
 }
 
 // Serve accepts controller requests on an already-bound listener.
@@ -147,10 +184,161 @@ func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"hello": "nak"})
 }
 
+// authorizeWrite rejects a write that does not carry the configured secret.
+//
+// An empty secret means the operator deliberately left the controller open,
+// which is the right default for a kernel bound to loopback on a trusted host.
+// It is not the right default for one bound to 0.0.0.0, so the kernel refuses to
+// start in that combination rather than silently exposing reconfiguration.
+func (s *Server) authorizeWrite(w http.ResponseWriter, r *http.Request) bool {
+	if s.settings.Secret == "" {
+		return true
+	}
+	provided := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if subtle.ConstantTimeCompare([]byte(provided), []byte(s.settings.Secret)) == 1 {
+		return true
+	}
+	writeError(w, http.StatusUnauthorized, "invalid controller secret")
+	return false
+}
+
+// handleNodes reports every node, or creates one when called with POST.
+func (s *Server) handleNodes(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		if s.admin == nil {
+			writeError(w, http.StatusNotImplemented, "node management is disabled")
+			return
+		}
+		writeJSON(w, map[string]any{"nodes": s.admin.Nodes()})
+	case http.MethodPost:
+		if s.admin == nil {
+			writeError(w, http.StatusNotImplemented, "node management is disabled")
+			return
+		}
+		if !s.authorizeWrite(w, r) {
+			return
+		}
+
+		var payload struct {
+			Node   config.ProxyEntry `json:"node"`
+			Region string            `json:"region"`
+		}
+		if err := decodeBody(r, &payload); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if err := s.admin.AddNode(payload.Node, payload.Region); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.logger.Warn("node added", "node", payload.Node.Name, "region", payload.Region)
+		writeJSON(w, map[string]any{"success": true, "nodes": s.admin.Nodes()})
+	case http.MethodDelete:
+		if s.admin == nil {
+			writeError(w, http.StatusNotImplemented, "node management is disabled")
+			return
+		}
+		if !s.authorizeWrite(w, r) {
+			return
+		}
+		name := strings.TrimSpace(r.URL.Query().Get("name"))
+		if name == "" {
+			writeError(w, http.StatusBadRequest, "name is required")
+			return
+		}
+		if err := s.admin.RemoveNode(name); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.logger.Warn("node removed", "node", name)
+		writeJSON(w, map[string]any{"success": true, "nodes": s.admin.Nodes()})
+	default:
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
+// handleSelectNode pins a region to a specific node.
+func (s *Server) handleSelectNode(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if s.admin == nil {
+		writeError(w, http.StatusNotImplemented, "node management is disabled")
+		return
+	}
+	if !s.authorizeWrite(w, r) {
+		return
+	}
+
+	var payload struct {
+		Region string `json:"region"`
+		Node   string `json:"node"`
+	}
+	if err := decodeBody(r, &payload); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.admin.SelectNode(payload.Region, payload.Node); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.logger.Warn("region pinned to node", "region", payload.Region, "node", payload.Node)
+	writeJSON(w, map[string]any{"success": true})
+}
+
+// handleRegionMembers rewrites a region's member list.
+func (s *Server) handleRegionMembers(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if s.admin == nil {
+		writeError(w, http.StatusNotImplemented, "node management is disabled")
+		return
+	}
+	if !s.authorizeWrite(w, r) {
+		return
+	}
+
+	var payload struct {
+		Region  string   `json:"region"`
+		Members []string `json:"members"`
+	}
+	if err := decodeBody(r, &payload); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.admin.SetRegionMembers(payload.Region, payload.Members); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.logger.Warn("region members replaced", "region", payload.Region, "members", payload.Members)
+	writeJSON(w, map[string]any{"success": true})
+}
+
 func writeJSON(w http.ResponseWriter, payload any) {
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(payload); err != nil {
 		// The header is already sent, so the only honest signal left is the log.
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
+}
+
+func writeError(w http.ResponseWriter, status int, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{"success": false, "error": message})
+}
+
+// decodeBody reads a bounded JSON request body, so a caller cannot make the
+// kernel allocate without limit.
+func decodeBody(r *http.Request, out any) error {
+	defer r.Body.Close()
+	decoder := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 1<<20))
+	if err := decoder.Decode(out); err != nil {
+		return fmt.Errorf("invalid request body: %w", err)
+	}
+	return nil
 }
