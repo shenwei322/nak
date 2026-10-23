@@ -1,0 +1,124 @@
+// Package main implements a small outbound proxy kernel.
+//
+// It exists because a general-purpose kernel carries far more than this host
+// needs. On a 1.6 GB server the full kernel spent memory on a virtual network
+// interface, a geo database, per-connection process matching, and health checks
+// for every node, which drove the machine into the OOM killer. This kernel does
+// exactly one job: expose one SOCKS5 listener per region, forward TCP through the
+// region's nodes, and fail over when a node stops answering.
+//
+// Deliberately absent: TUN, DNS interception, UDP relay, rule engine, geo
+// database, process matching. AI API traffic is plain TCP to a known host, so
+// none of that is on the path.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/QuantumNous/nak/config"
+	"github.com/QuantumNous/nak/control"
+	"github.com/QuantumNous/nak/proxy"
+	"github.com/QuantumNous/nak/region"
+	"github.com/QuantumNous/nak/socks"
+)
+
+func main() {
+	configPath := flag.String("f", "sub.yaml", "path to the Clash-compatible profile")
+	flag.Parse()
+
+	if err := run(*configPath); err != nil {
+		fmt.Fprintln(os.Stderr, "fatal:", err)
+		os.Exit(1)
+	}
+}
+
+func run(configPath string) error {
+	profile, err := config.Load(configPath)
+	if err != nil {
+		return err
+	}
+
+	settings := profile.Settings()
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
+		Level: settings.LogLevel,
+	}))
+
+	registry := proxy.NewRegistry()
+	built, err := proxy.Build(profile, logger)
+	if err != nil {
+		return err
+	}
+	registry.Add(built)
+	logger.Info("proxies loaded", "count", len(built))
+
+	regions := region.NewManager(registry, logger, settings)
+	if err := regions.Initialize(profile); err != nil {
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	// Health checks are lazy: a region only polls while it carries traffic, so an
+	// idle region costs nothing on a memory-constrained host.
+	regions.StartHealthChecks(ctx)
+
+	var listeners []*socks.Server
+	for _, endpoint := range regions.Endpoints() {
+		server := socks.NewServer(endpoint, regions, logger, settings.IdleTimeout)
+		listener, err := net.Listen("tcp", endpoint.Address)
+		if err != nil {
+			return fmt.Errorf("listen %s: %w", endpoint.Address, err)
+		}
+		listeners = append(listeners, server)
+		go func() {
+			if serveErr := server.Serve(ctx, listener); serveErr != nil && !errors.Is(serveErr, net.ErrClosed) {
+				logger.Error("listener stopped", "address", endpoint.Address, "error", serveErr)
+			}
+		}()
+		logger.Info("region listener ready", "region", endpoint.Region, "address", endpoint.Address)
+	}
+	defer func() {
+		for _, server := range listeners {
+			server.Close()
+		}
+	}()
+
+	// A controller is optional: the console reads region metadata from it, but a
+	// kernel without one still forwards traffic.
+	var controllerServer *control.Server
+	if address := strings.TrimSpace(settings.ExternalController); address != "" {
+		controllerListener, err := net.Listen("tcp", address)
+		if err != nil {
+			return fmt.Errorf("controller listen %s: %w", address, err)
+		}
+		controllerServer = control.NewServer(regions, registry, logger, settings)
+		go func() {
+			if serveErr := controllerServer.Serve(controllerListener); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+				logger.Error("controller stopped", "error", serveErr)
+			}
+		}()
+		logger.Info("controller listening", "address", address)
+	}
+
+	<-ctx.Done()
+	logger.Info("shutting down")
+
+	if controllerServer != nil {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = controllerServer.Shutdown(shutdownCtx)
+	}
+	return nil
+}

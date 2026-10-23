@@ -1,0 +1,282 @@
+// Package socks implements the inbound SOCKS5 listener.
+//
+// Only CONNECT is supported: AI API traffic is plain TCP, and the kernel
+// deliberately omits UDP relay to keep per-region state small.
+package socks
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/QuantumNous/nak/region"
+)
+
+// Server forwards one region's traffic.
+type Server struct {
+	endpoint region.Endpoint
+	manager  *region.Manager
+	logger   interface {
+		Debug(msg string, args ...any)
+		Warn(msg string, args ...any)
+	}
+	// idleTimeout closes a forwarded connection that carries no traffic. Without
+	// it, a peer that vanishes while the other stays silent leaks a goroutine and
+	// two sockets.
+	idleTimeout time.Duration
+
+	mu        sync.Mutex
+	listeners []net.Listener
+	closed    bool
+}
+
+// NewServer returns a server bound to one endpoint.
+func NewServer(endpoint region.Endpoint, manager *region.Manager, logger interface {
+	Debug(msg string, args ...any)
+	Warn(msg string, args ...any)
+}, idleTimeout time.Duration) *Server {
+	return &Server{
+		endpoint:    endpoint,
+		manager:     manager,
+		logger:      logger,
+		idleTimeout: idleTimeout,
+	}
+}
+
+// Serve accepts connections until ctx is cancelled.
+func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return net.ErrClosed
+	}
+	s.listeners = append(s.listeners, listener)
+	s.mu.Unlock()
+
+	go func() {
+		<-ctx.Done()
+		s.Close()
+	}()
+
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return err
+			}
+			// A transient accept failure must not kill the listener.
+			s.logger.Warn("accept failed", "region", s.endpoint.Region, "error", err)
+			continue
+		}
+		go s.handle(conn)
+	}
+}
+
+// Close stops the listener and its in-flight connections.
+func (s *Server) Close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	s.closed = true
+	for _, listener := range s.listeners {
+		_ = listener.Close()
+	}
+}
+
+// connectTimeout bounds the whole upstream connection attempt, including trying
+// every node in the region. Without it a region whose nodes all hang would keep
+// the client waiting through one full attempt budget per node.
+const connectTimeout = 30 * time.Second
+
+func (s *Server) handle(conn net.Conn) {
+	defer conn.Close()
+
+	// The handshake is bounded; a client that stalls must not pin a goroutine.
+	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
+
+	address, err := s.handshake(conn)
+	if err != nil {
+		s.logger.Debug("socks handshake failed", "region", s.endpoint.Region, "error", err)
+		return
+	}
+	_ = conn.SetDeadline(time.Time{})
+
+	region, ok := s.manager.Region(s.endpoint.Region)
+	if !ok {
+		_ = writeReply(conn, replyGeneralFailure)
+		return
+	}
+
+	connectCtx, cancel := context.WithTimeout(context.Background(), connectTimeout)
+	upstream, node, err := s.manager.Acquire(connectCtx, region, address)
+	cancel()
+	if err != nil {
+		s.logger.Warn("region could not reach destination", "region", s.endpoint.Region, "destination", address, "error", err)
+		_ = writeReply(conn, replyHostUnreachable)
+		return
+	}
+	defer s.manager.Release(region)
+	defer upstream.Close()
+
+	if err := writeReply(conn, replySucceeded); err != nil {
+		return
+	}
+
+	s.logger.Debug("forwarding", "region", s.endpoint.Region, "node", node, "destination", address)
+	relay(conn, upstream)
+}
+
+const (
+	replySucceeded       = 0x00
+	replyGeneralFailure  = 0x01
+	replyHostUnreachable = 0x04
+)
+
+func (s *Server) handshake(conn net.Conn) (string, error) {
+	header := make([]byte, 2)
+	if _, err := io.ReadFull(conn, header); err != nil {
+		return "", err
+	}
+	if header[0] != 0x05 {
+		return "", fmt.Errorf("unsupported socks version %d", header[0])
+	}
+
+	methods := make([]byte, int(header[1]))
+	if _, err := io.ReadFull(conn, methods); err != nil {
+		return "", err
+	}
+	// No authentication: the listener binds to loopback or a private interface,
+	// and the gateway is the only client.
+	if _, err := conn.Write([]byte{0x05, 0x00}); err != nil {
+		return "", err
+	}
+
+	request := make([]byte, 4)
+	if _, err := io.ReadFull(conn, request); err != nil {
+		return "", err
+	}
+	if request[0] != 0x05 {
+		return "", fmt.Errorf("unsupported request version %d", request[0])
+	}
+	if request[1] != 0x01 {
+		// BIND and UDP ASSOCIATE are not implemented by design.
+		_ = writeReply(conn, 0x07)
+		return "", fmt.Errorf("unsupported command %d", request[1])
+	}
+
+	host, err := readAddress(conn, request[3])
+	if err != nil {
+		return "", err
+	}
+
+	portBytes := make([]byte, 2)
+	if _, err := io.ReadFull(conn, portBytes); err != nil {
+		return "", err
+	}
+	port := binary.BigEndian.Uint16(portBytes)
+	return net.JoinHostPort(host, strconv.Itoa(int(port))), nil
+}
+
+func readAddress(conn net.Conn, addressType byte) (string, error) {
+	switch addressType {
+	case 0x01:
+		buffer := make([]byte, 4)
+		if _, err := io.ReadFull(conn, buffer); err != nil {
+			return "", err
+		}
+		return net.IP(buffer).String(), nil
+	case 0x03:
+		length := make([]byte, 1)
+		if _, err := io.ReadFull(conn, length); err != nil {
+			return "", err
+		}
+		buffer := make([]byte, int(length[0]))
+		if _, err := io.ReadFull(conn, buffer); err != nil {
+			return "", err
+		}
+		return string(buffer), nil
+	case 0x04:
+		buffer := make([]byte, 16)
+		if _, err := io.ReadFull(conn, buffer); err != nil {
+			return "", err
+		}
+		return net.IP(buffer).String(), nil
+	default:
+		return "", fmt.Errorf("unsupported address type %d", addressType)
+	}
+}
+
+func writeReply(conn net.Conn, code byte) error {
+	// The bound address is reported as 0.0.0.0:0; the client only needs the code.
+	_, err := conn.Write([]byte{0x05, code, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
+	return err
+}
+
+// relay copies in both directions until either side closes.
+func relay(client net.Conn, upstream net.Conn) {
+	relayWithIdleTimeout(client, upstream, 0)
+}
+
+// relayWithIdleTimeout copies in both directions and closes the pair once it has
+// carried no traffic for idle. A zero idle means no timeout.
+//
+// The timeout matters because a proxy routinely sees one peer vanish while the
+// other stays silent. Without a bound, the read on the silent side never returns,
+// so io.Copy blocks forever and every such connection leaks a goroutine plus two
+// sockets until the process is restarted.
+func relayWithIdleTimeout(client net.Conn, upstream net.Conn, idle time.Duration) {
+	var waitGroup sync.WaitGroup
+	waitGroup.Go(func() {
+		copyWithIdleTimeout(upstream, client, idle)
+		// Half-close so the upstream sees EOF instead of waiting for a timeout.
+		if closer, ok := upstream.(interface{ CloseWrite() error }); ok {
+			_ = closer.CloseWrite()
+		} else {
+			_ = upstream.Close()
+		}
+	})
+	waitGroup.Go(func() {
+		copyWithIdleTimeout(client, upstream, idle)
+		if closer, ok := client.(interface{ CloseWrite() error }); ok {
+			_ = closer.CloseWrite()
+		} else {
+			_ = client.Close()
+		}
+	})
+	waitGroup.Wait()
+}
+
+// copyWithIdleTimeout forwards bytes until EOF or until idle passes with no
+// traffic in either direction.
+func copyWithIdleTimeout(destination net.Conn, source net.Conn, idle time.Duration) {
+	if idle <= 0 {
+		_, _ = io.Copy(destination, source)
+		return
+	}
+
+	buffer := make([]byte, 32*1024)
+	for {
+		// The deadline applies to this read only, so an active connection keeps
+		// extending it and a stalled one expires.
+		if err := source.SetReadDeadline(time.Now().Add(idle)); err != nil {
+			return
+		}
+		read, readErr := source.Read(buffer)
+		if read > 0 {
+			if _, writeErr := destination.Write(buffer[:read]); writeErr != nil {
+				return
+			}
+		}
+		if readErr != nil {
+			return
+		}
+	}
+}

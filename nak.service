@@ -1,0 +1,42 @@
+[Unit]
+Description=nak — Narrow AI Kernel (per-region SOCKS exits)
+Documentation=https://github.com/QuantumNous/nak
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/opt/nak/nak -f /opt/nak/sub.yaml
+WorkingDirectory=/opt/nak
+
+# The kernel only forwards TCP. It needs no writable state, so the whole
+# filesystem is read-only apart from a private temp dir.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+# The host has 1.6 GB and also runs Postgres, Redis, the gateway, and nginx. A
+# cap keeps a runaway profile from triggering the system OOM killer, which is
+# what made the machine unreachable instead of merely slow.
+MemoryHigh=96M
+MemoryMax=160M
+MemoryAccounting=yes
+
+# Health checks and failover recover on their own, so restart a crashed process
+# but never spin.
+Restart=always
+RestartSec=5
+StartLimitBurst=5
+StartLimitIntervalSec=120
+
+[Install]
+WantedBy=multi-user.target

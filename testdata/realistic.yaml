@@ -1,0 +1,24 @@
+mixed-port: 7890
+external-controller: '127.0.0.1:19999'
+log-level: warning
+
+# Shaped like the real subscription: emoji node names, mixed node types, a
+# provider select group referencing DIRECT, and region groups with lazy polling.
+proxies:
+  - {name: "🇺🇸西美-E(通用)", type: vless, server: 203.0.113.7, port: 443, uuid: 00000000-0000-0000-0000-000000000001, network: tcp, tls: true}
+  - {name: "🇯🇵东京-F(通用)", type: trojan, server: 203.0.113.9, port: 443, password: secret}
+  - {name: "🇭🇰香江-F(通用)", type: tuic, server: 203.0.113.10, port: 443, uuid: 00000000-0000-0000-0000-000000000004}
+  - {name: "🇸🇬狮城-E(通用)", type: socks5, server: 203.0.113.11, port: 1080}
+
+proxy-groups:
+  - {name: region-US-7901, type: url-test, proxies: ["🇺🇸西美-E(通用)"], url: "http://www.gstatic.com/generate_204", interval: 600, tolerance: 50, lazy: true}
+  - {name: region-JP-7902, type: url-test, proxies: ["🇯🇵东京-F(通用)"], url: "http://www.gstatic.com/generate_204", interval: 600, tolerance: 50, lazy: true}
+  - {name: region-HK-7903, type: url-test, proxies: ["🇭🇰香江-F(通用)"], url: "http://www.gstatic.com/generate_204", interval: 600, tolerance: 50, lazy: true}
+  - {name: region-SG-7904, type: url-test, proxies: ["🇸🇬狮城-E(通用)"], url: "http://www.gstatic.com/generate_204", interval: 600, tolerance: 50, lazy: true}
+  - {name: "🚀 节点选择", type: select, proxies: [region-US-7901, DIRECT]}
+
+listeners:
+  - {name: in-us, type: socks, port: 7901, listen: 127.0.0.1, proxy: region-US-7901}
+  - {name: in-jp, type: socks, port: 7902, listen: 127.0.0.1, proxy: region-JP-7902}
+  - {name: in-hk, type: socks, port: 7903, listen: 127.0.0.1, proxy: region-HK-7903}
+  - {name: in-sg, type: socks, port: 7904, listen: 127.0.0.1, proxy: region-SG-7904}

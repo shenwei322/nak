@@ -1,0 +1,12 @@
+# Keep the repository LF-only so the shell scripts stay executable on Linux and
+# the Go sources diff cleanly regardless of the author's platform.
+* text=auto eol=lf
+
+*.sh   text eol=lf
+*.go   text eol=lf
+*.py   text eol=lf
+*.yaml text eol=lf
+*.yml  text eol=lf
+*.service text eol=lf
+
+*.exe  binary

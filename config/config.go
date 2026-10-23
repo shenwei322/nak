@@ -1,0 +1,236 @@
+// Package config reads the subset of a Clash-compatible profile this kernel
+// needs. It intentionally ignores rules, DNS, and TUN: those belong to a
+// general-purpose kernel, and parsing them here would suggest support that does
+// not exist.
+package config
+
+import (
+	"fmt"
+	"log/slog"
+	"os"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// builtinTargets are the destination names a Clash-style profile may reference
+// without declaring them as proxies.
+var builtinTargets = []string{"DIRECT", "REJECT", "PASS", "COMPATIBLE"}
+
+// Profile is the parsed form of a subscription profile.
+type Profile struct {
+	ExternalController      string       `yaml:"external-controller"`
+	LogLevel                string       `yaml:"log-level"`
+	Proxies                 []ProxyEntry `yaml:"proxies"`
+	ProxyGroups             []ProxyGroup `yaml:"proxy-groups"`
+	Listeners               []Listener   `yaml:"listeners"`
+	Mode                    string       `yaml:"mode"`
+	TCPConcurrent           bool         `yaml:"tcp-concurrent"`
+	GlobalClientFingerprint string       `yaml:"global-client-fingerprint"`
+}
+
+// ProxyEntry is one outbound node. Only the fields this kernel can dial are
+// declared; an unknown type is reported at load time rather than silently
+// producing a node that fails on first use.
+type ProxyEntry struct {
+	Name              string `yaml:"name"`
+	Type              string `yaml:"type"`
+	Server            string `yaml:"server"`
+	Port              int    `yaml:"port"`
+	UUID              string `yaml:"uuid"`
+	Flow              string `yaml:"flow"`
+	Password          string `yaml:"password"`
+	AlterID           int    `yaml:"alterId"`
+	Cipher            string `yaml:"cipher"`
+	Network           string `yaml:"network"`
+	TLS               bool   `yaml:"tls"`
+	ServerName        string `yaml:"servername"`
+	SkipCertVerify    bool   `yaml:"skip-cert-verify"`
+	ClientFingerprint string `yaml:"client-fingerprint"`
+	UDP               bool   `yaml:"udp"`
+	// SNI is the TLS server name some providers use instead of "servername".
+	// Both spellings appear in real profiles, so both are accepted.
+	SNI string `yaml:"sni"`
+	// Fingerprint pins the upstream certificate by SHA-256 of its DER bytes.
+	Fingerprint string `yaml:"fingerprint"`
+	// WSOpts describes the WebSocket transport, which most CDN-fronted nodes
+	// require. Ignoring it makes such a node fail on first use.
+	WSOpts *WSOptions `yaml:"ws-opts"`
+	// Congestion control for QUIC-based nodes.
+	CongestionController string `yaml:"congestion-controller"`
+	// ALPN is needed by QUIC-based transports.
+	ALPN []string `yaml:"alpn"`
+	// UDPRelayMode selects the TUIC datagram strategy.
+	UDPRelayMode string `yaml:"udp-relay-mode"`
+	// ReduceRTT asks a QUIC transport to resume a previous session.
+	ReduceRTT bool `yaml:"reduce-rtt"`
+	// DisableSNI omits SNI from the TLS handshake.
+	DisableSNI bool `yaml:"disable-sni"`
+}
+
+// WSOptions is the WebSocket transport configuration.
+type WSOptions struct {
+	Path    string            `yaml:"path"`
+	Headers map[string]string `yaml:"headers"`
+}
+
+// TLSServerName returns the name to present in the handshake. Providers use
+// "servername" and "sni" interchangeably, and falling back to the dial address is
+// wrong for CDN-fronted nodes, so all three are considered in order.
+func (p ProxyEntry) TLSServerName() string {
+	if name := strings.TrimSpace(p.ServerName); name != "" {
+		return name
+	}
+	if name := strings.TrimSpace(p.SNI); name != "" {
+		return name
+	}
+	return p.Server
+}
+
+// WebSocketPath returns the request path, defaulting to root.
+func (p ProxyEntry) WebSocketPath() string {
+	if p.WSOpts != nil {
+		if path := strings.TrimSpace(p.WSOpts.Path); path != "" {
+			if !strings.HasPrefix(path, "/") {
+				return "/" + path
+			}
+			return path
+		}
+	}
+	return "/"
+}
+
+// UsesWebSocket reports whether the entry's transport is WebSocket.
+func (p ProxyEntry) UsesWebSocket() bool {
+	return strings.EqualFold(strings.TrimSpace(p.Network), "ws")
+}
+
+// ProxyGroup is a selector or latency-test group.
+type ProxyGroup struct {
+	Name      string   `yaml:"name"`
+	Type      string   `yaml:"type"`
+	Proxies   []string `yaml:"proxies"`
+	URL       string   `yaml:"url"`
+	Interval  int      `yaml:"interval"`
+	Tolerance int      `yaml:"tolerance"`
+	Lazy      bool     `yaml:"lazy"`
+}
+
+// Listener is an inbound SOCKS listener bound to one group.
+type Listener struct {
+	Name   string `yaml:"name"`
+	Type   string `yaml:"type"`
+	Port   int    `yaml:"port"`
+	Listen string `yaml:"listen"`
+	Proxy  string `yaml:"proxy"`
+}
+
+// Settings holds the process-level options the kernel honors.
+type Settings struct {
+	ExternalController string
+	// LogLevel is the verbosity the profile asked for.
+	LogLevel slog.Level
+	// HealthCheckInterval is how often a region re-tests its nodes.
+	HealthCheckInterval time.Duration
+	// HealthCheckToleranceMs keeps a working node from being replaced by one
+	// that is only marginally faster.
+	HealthCheckToleranceMs int
+	// DialTimeout bounds how long a single connection attempt may take.
+	DialTimeout time.Duration
+	// IdleTimeout closes a forwarded connection that carries no traffic.
+	IdleTimeout time.Duration
+}
+
+// Load reads and validates a profile.
+func Load(path string) (*Profile, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read profile: %w", err)
+	}
+
+	var profile Profile
+	if err := yaml.Unmarshal(raw, &profile); err != nil {
+		return nil, fmt.Errorf("parse profile: %w", err)
+	}
+	if len(profile.Proxies) == 0 {
+		return nil, fmt.Errorf("profile declares no proxies")
+	}
+
+	// Group membership is validated once here so a typo surfaces at startup
+	// instead of as a mysterious dial failure later.
+	known := make(map[string]struct{}, len(profile.Proxies)+len(profile.ProxyGroups)+len(builtinTargets))
+	for _, entry := range profile.Proxies {
+		known[entry.Name] = struct{}{}
+	}
+	for _, group := range profile.ProxyGroups {
+		known[group.Name] = struct{}{}
+	}
+	// DIRECT and REJECT are built into every Clash-style profile rather than
+	// declared as proxies, so a group referring to them is valid.
+	for _, name := range builtinTargets {
+		known[name] = struct{}{}
+	}
+	for _, group := range profile.ProxyGroups {
+		for _, member := range group.Proxies {
+			if _, ok := known[member]; !ok {
+				return nil, fmt.Errorf("group %q references unknown proxy %q", group.Name, member)
+			}
+		}
+	}
+	for _, listener := range profile.Listeners {
+		if listener.Proxy == "" {
+			continue
+		}
+		if _, ok := known[listener.Proxy]; !ok {
+			return nil, fmt.Errorf("listener %q references unknown group %q", listener.Name, listener.Proxy)
+		}
+	}
+	return &profile, nil
+}
+
+// Settings derives process settings from the profile, applying defaults that
+// suit a memory-constrained host.
+func (p *Profile) Settings() Settings {
+	settings := Settings{
+		ExternalController: strings.TrimSpace(p.ExternalController),
+		LogLevel:           parseLogLevel(p.LogLevel),
+		// Thirty-four nodes on a short cycle is steady background load. A longer
+		// interval with lazy groups keeps failover useful without constant work.
+		HealthCheckInterval:    10 * time.Minute,
+		HealthCheckToleranceMs: 50,
+		DialTimeout:            15 * time.Second,
+		IdleTimeout:            90 * time.Second,
+	}
+
+	// A group that declares its own cadence wins, so an operator can tune one
+	// region without touching the rest.
+	for _, group := range p.ProxyGroups {
+		if group.Interval > 0 {
+			settings.HealthCheckInterval = time.Duration(group.Interval) * time.Second
+			break
+		}
+	}
+	for _, group := range p.ProxyGroups {
+		if group.Tolerance > 0 {
+			settings.HealthCheckToleranceMs = group.Tolerance
+			break
+		}
+	}
+	return settings
+}
+
+func parseLogLevel(raw string) slog.Level {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "debug":
+		return slog.LevelDebug
+	case "info":
+		return slog.LevelInfo
+	case "warning", "warn":
+		return slog.LevelWarn
+	case "error", "silent":
+		return slog.LevelError
+	default:
+		return slog.LevelInfo
+	}
+}

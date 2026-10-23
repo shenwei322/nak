@@ -1,0 +1,16 @@
+# Build output
+bin/
+*.exe
+*.test
+nak
+
+# Live subscription credentials. testdata/prod-sub.yaml holds a real node list
+# with UUIDs and passwords, so it must never be committed.
+testdata/prod-sub.yaml
+sub.yaml
+*.sub.yaml
+
+# Local scratch
+*.log
+e2e-out.txt
+e2e-err.txt

@@ -1,0 +1,39 @@
+# End-to-end kernel test profile.
+#
+# Two regions, each backed by a local SOCKS5 upstream that the test harness
+# starts. No external network is required, so this runs offline and
+# deterministically.
+#
+# Port map (kept distinct so nothing collides):
+#   18901/18902  upstream SOCKS5 stand-ins (started by the harness)
+#   17901/17902  this kernel's region listeners
+#   18080        health/target HTTP server
+#   19091        controller
+mixed-port: 7890
+external-controller: '127.0.0.1:19091'
+log-level: info
+
+proxies:
+  - {name: upstream-a, type: socks5, server: 127.0.0.1, port: 18901}
+  - {name: upstream-b, type: socks5, server: 127.0.0.1, port: 18902}
+  - {name: broken, type: socks5, server: 127.0.0.1, port: 18999}
+
+proxy-groups:
+  - name: region-US-7901
+    type: url-test
+    proxies: [upstream-a, broken]
+    url: "http://127.0.0.1:18080/health"
+    interval: 600
+    tolerance: 50
+    lazy: true
+  - name: region-JP-7902
+    type: url-test
+    proxies: [upstream-b]
+    url: "http://127.0.0.1:18080/health"
+    interval: 600
+    tolerance: 50
+    lazy: true
+
+listeners:
+  - {name: in-us, type: socks, port: 17901, listen: 127.0.0.1, proxy: region-US-7901}
+  - {name: in-jp, type: socks, port: 17902, listen: 127.0.0.1, proxy: region-JP-7902}
