@@ -3,7 +3,7 @@
 <p>
   <a href="https://github.com/shenwei322/nak/releases/tag/v1.0.0"><img alt="release v1.0.0" src=".github/badges/release.svg"></a>
   <img alt="go 1.25.1" src=".github/badges/go.svg">
-  <img alt="binary 9.18 MB" src=".github/badges/binary.svg">
+  <img alt="binary 9.19 MB" src=".github/badges/binary.svg">
   <img alt="idle rss 19.6 MB" src=".github/badges/idle-rss.svg">
   <img alt="scope: TCP only" src=".github/badges/scope.svg">
   <img alt="license MIT" src=".github/badges/license.svg">
@@ -30,17 +30,17 @@
 
 | | nak | mihomo | 比值 |
 | --- | --- | --- | --- |
-| 二进制（linux/amd64） | 9.18 MB | 59.10 MB | 小 6.4 倍 |
+| 二进制（linux/amd64） | 9.19 MB | 59.10 MB | 小 6.4 倍 |
 | 空闲 RSS | 19.6 MB | 94.6 MB | 少 4.8 倍 |
 | 空闲线程 | 8 | 8 | 持平 |
 | 40 并发中继 | 29.7 MB | — | +10.1 MB |
 
-9.18 MB 是默认构建。ADR-009 补的能力里有两组重依赖：uTLS（REALITY 与 ClientHello 指纹，1.44 MB，因为它 fork 了整份 `crypto/tls`）和 h2/grpc 传输（0.40 MB，连同它拉进来的 `x/net/idna`）。两组合计 1.84 MB，超过 9.5 MB 门槛，因此挪到 `-tags full` 下按需编译：
+9.19 MB 是默认构建。ADR-009 补的能力里有两组重依赖：uTLS（REALITY 与 ClientHello 指纹，1.44 MB，因为它 fork 了整份 `crypto/tls`）和 h2/grpc 传输（0.40 MB，连同它拉进来的 `x/net/idna`）。两组合计 1.84 MB，超过 9.5 MB 门槛，因此挪到 `-tags full` 下按需编译：
 
 | 构建 | 二进制 | 能力 |
 | --- | --- | --- |
-| 默认 | 9.18 MB | vmess/vless/tuic/trojan/socks5/http，跑在 tcp、ws、httpupgrade |
-| `-tags full` | 11.04 MB | 再加 REALITY、客户端指纹、h2、grpc、shadowsocks |
+| 默认 | 9.19 MB | vmess/vless/tuic/trojan/socks5/http，跑在 tcp、ws、httpupgrade |
+| `-tags full` | 11.06 MB | 再加 REALITY、客户端指纹、h2、grpc、shadowsocks |
 
 默认构建遇到 REALITY 节点会在载入时报错并跳过；遇到 `client-fingerprint` 或 `disable-sni` 只在首次出现时告警一次。指纹是伪装，缺了握手仍能完成；REALITY 缺了，服务端会直接拒绝。
 
@@ -76,6 +76,8 @@ TUN、DNS 拦截、UDP 中继、规则引擎、geo 数据库、进程匹配在 `
 | 门槛 | ≤9.5 MB，空闲 ≤22 MB | ≤40 MB，空闲 ≤80 MB |
 
 lite 的窄 scope 是永久的，不是「暂时不做」：新功能只进 full。理由是体积——把 UDP 中继、规则引擎、DNS 与订阅一起塞进一个二进制，按主流实现估算会推到 25–40 MB，那时它就不再是这个项目了。差距清单见 [`2-架构设计/与主流内核的能力对比.md`](docs/nak-dev-docs/2-架构设计/与主流内核的能力对比.md)。
+
+`full` 目前已有 Shadowsocks 出站（B1）与规则引擎（B2）。规则支持 `DOMAIN`、`DOMAIN-SUFFIX`、`DOMAIN-KEYWORD`、`IP-CIDR`、`IP-CIDR6`、`MATCH`；目标可写 region 短标签（`JP`）或组名（`region-JP-7902`），也可写 `DIRECT` 让内核本机直连。`GEOIP`、`GEOSITE`、`RULE-SET`、`SCRIPT` 会被跳过并在启动日志里逐条列出——它们需要本内核不携带的数据库或脚本宿主。lite 解析同一份 `rules:` 但不应用，启动时告警一次。
 
 ### 📁 目录
 
@@ -192,17 +194,17 @@ Both kernels were measured on the same host (1.6 GB, Shanghai), which also runs 
 
 | | nak | mihomo | ratio |
 | --- | --- | --- | --- |
-| Binary (linux/amd64) | 9.18 MB | 59.10 MB | 6.4× smaller |
+| Binary (linux/amd64) | 9.19 MB | 59.10 MB | 6.4× smaller |
 | Idle RSS | 19.6 MB | 94.6 MB | 4.8× less |
 | Threads idle | 8 | 8 | equal |
 | 40 concurrent relays | 29.7 MB | — | +10.1 MB |
 
-9.18 MB is the default build. Two of the capabilities ADR-009 added carry heavy dependencies: uTLS (REALITY and ClientHello fingerprints, 1.44 MB, because it forks all of `crypto/tls`) and the h2/grpc transports (0.40 MB, together with the `x/net/idna` they pull in). At 1.84 MB combined they overrun the 9.5 MB budget, so they move behind `-tags full`:
+9.19 MB is the default build. Two of the capabilities ADR-009 added carry heavy dependencies: uTLS (REALITY and ClientHello fingerprints, 1.44 MB, because it forks all of `crypto/tls`) and the h2/grpc transports (0.40 MB, together with the `x/net/idna` they pull in). At 1.84 MB combined they overrun the 9.5 MB budget, so they move behind `-tags full`:
 
 | Build | Binary | Capabilities |
 | --- | --- | --- |
-| default | 9.18 MB | vmess/vless/tuic/trojan/socks5/http over tcp, ws, httpupgrade |
-| `-tags full` | 11.04 MB | adds REALITY, client fingerprints, h2, grpc, shadowsocks |
+| default | 9.19 MB | vmess/vless/tuic/trojan/socks5/http over tcp, ws, httpupgrade |
+| `-tags full` | 11.06 MB | adds REALITY, client fingerprints, h2, grpc, shadowsocks |
 
 A REALITY node in the default build is refused at load time and skipped. A `client-fingerprint` or `disable-sni` node is warned about once: a fingerprint is disguise, so the handshake still completes without it, while a REALITY server rejects a ClientHello it did not seal.
 
@@ -238,6 +240,8 @@ One code base, two builds (ADR-010):
 | Budget | ≤9.5 MB, ≤22 MB idle | ≤40 MB, ≤80 MB idle |
 
 The narrow scope is permanent for lite, not deferred: new capabilities only land in full. The reason is size — UDP relay, a rule engine, DNS and subscription updates together would push a single binary to 25–40 MB by the mainstream implementations, and at that point it stops being this project. The gap list is in [`2-架构设计/与主流内核的能力对比.md`](docs/nak-dev-docs/2-架构设计/与主流内核的能力对比.md).
+
+`full` carries Shadowsocks (B1) and the rule engine (B2) so far. Rules accept `DOMAIN`, `DOMAIN-SUFFIX`, `DOMAIN-KEYWORD`, `IP-CIDR`, `IP-CIDR6` and `MATCH`; a target may be a region label (`JP`), a group name (`region-JP-7902`), or `DIRECT` to dial from this host. `GEOIP`, `GEOSITE`, `RULE-SET` and `SCRIPT` are skipped and listed line by line at startup, because they need a database or script host this kernel does not carry. lite parses the same `rules:` key and applies none of it, warning once at startup.
 
 ### 📁 Layout
 

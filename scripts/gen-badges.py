@@ -15,7 +15,7 @@ OUT = Path(__file__).resolve().parent.parent / ".github" / "badges"
 BADGES = {
     "release.svg": ("release", "v1.0.0", "#0e7fc0"),
     "go.svg": ("go", "1.25.1", "#00ADD8"),
-    "binary.svg": ("binary", "9.18 MB", "#2ea043"),
+    "binary.svg": ("binary", "9.19 MB", "#2ea043"),
     "idle-rss.svg": ("idle rss", "19.6 MB", "#2ea043"),
     "scope.svg": ("scope", "TCP only", "#6e7681"),
     "license.svg": ("license", "MIT", "#3da639"),
