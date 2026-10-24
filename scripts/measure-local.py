@@ -12,7 +12,7 @@ import threading
 import time
 import urllib.request
 
-KERNEL = "bin/nak.exe"
+KERNEL = sys.argv[1] if len(sys.argv) > 1 else "bin/nak.exe"
 
 CONTROLLER = "127.0.0.1:19091"
 
