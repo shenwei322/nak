@@ -1,17 +1,154 @@
 # nak — Narrow AI Kernel
 
-A small proxy kernel that gives each outbound region its own SOCKS5 listener, so a
-gateway can route a request through a specific country by choosing a port.
+> 每个出口区域一个独立 SOCKS5 监听，网关靠选端口选国家。
+> One SOCKS5 listener per outbound region; the gateway picks a country by picking a port.
 
-"Lightweight" is the design, not modesty. The kernel handles only what an AI API
-gateway needs — plain TCP to a known host — and refuses everything else. That
-refusal is where the footprint comes from.
+**简体中文** · [English](#english)
 
-## Measured footprint
+---
 
-Both kernels were measured on the same host (1.6 GB, Shanghai), which also runs
-Postgres, Redis, the gateway, and nginx. Figures are from `/proc/<pid>/status`, not
-from documentation.
+## 简体中文
+
+### 它是什么
+
+「轻量」在这里是设计，不是形容词。内核只做 AI API 网关真正需要的事——把一条 TCP 连到已知主机——其余一概拒绝。内存数字正来自这份拒绝。
+
+它之所以存在，是因为通用代理内核 mihomo 要 94.6 MB 才能跑在一台 1.6 GB 的主机上，而那台主机还同时跑着 Postgres、Redis、网关和 nginx。nak 只做网关需要的事，常驻 19.6 MB。
+
+### 实测足迹
+
+两个内核在同一台主机（1.6 GB，上海）上测量，该主机同时运行 Postgres、Redis、网关与 nginx。数字取自 `/proc/<pid>/status`，不是文档。
+
+| | nak | mihomo | 比值 |
+| --- | --- | --- | --- |
+| 二进制（linux/amd64） | 11.02 MB | 59.10 MB | 小 5.4 倍 |
+| 空闲 RSS | 19.6 MB | 94.6 MB | 少 4.8 倍 |
+| 空闲线程 | 8 | 8 | 持平 |
+| 40 并发中继 | 29.7 MB | — | +10.1 MB |
+
+二进制从 8.82 MB 涨到 11.02 MB，是 ADR-009 的能力补全：VMess、uTLS 客户端指纹、REALITY、h2/gun 传输。其中 uTLS 单项 1.84 MB，因为它 fork 了整份 `crypto/tls`——这是拨通现代订阅里 REALITY 节点的代价。
+
+上表的 RSS 两行来自部署机，尚未针对本版重采。同机同 profile 的 A/B（Linux 6.18，`/proc/<pid>/status` 的 VmRSS，`testdata/e2e.yaml`）给出了新代码的真实增量：
+
+| 构建 | 空闲 | 40 连接保持 |
+| --- | --- | --- |
+| `96f9f4a`（ADR-009 之前） | 8.14 MB | 8.35 MB |
+| 本版 | 8.8–9.1 MB | 9.08 MB |
+
+绝对值低于上表，是因为该 profile 只有两个 region 且没有上游流量；有意义的只有差值。
+
+持续负载下常驻集不会失控：四轮 40 连接（共 160 条）把 RSS 从 29.7 MB 推到 39.8 MB，而打开句柄数持平在 14，说明增长来自收集器的工作集而非连接泄漏。unit 文件里的软 `GOMEMLIMIT` 与 `GODEBUG=madvdontneed=1` 让这份工作集不会变成永久预留——Go 默认会把已释放的堆慢慢还，流量停下很久之后 RSS 读数依然偏高。
+
+任何加宽 scope 的功能，都该拿这组数字衡量，因为数字本身就是目的。
+
+### 明确不做的事
+
+TUN、DNS 拦截、UDP 中继、规则引擎、geo 数据库、进程匹配，全部不存在。这份省略正是内存差距的全部原因，不是疏漏。部署需要其中任何一项，用 mihomo。
+
+### 目录
+
+| 路径 | 职责 |
+| --- | --- |
+| `main.go` | 载入 profile、构建 registry、为每个 region 开监听 |
+| `config/` | profile 解析与校验 |
+| `proxy/` | 每协议一个拨号器：`vmess`、`vless`、`tuic`、`trojan`、`socks5`、`http`，可跑在 tcp、ws、grpc、h2 或 httpupgrade 之上 |
+| `region/` | region 分组、健康检查、故障转移选择 |
+| `socks/` | 入站 SOCKS5，每 region 一个 |
+| `admin/` | 运维编辑：增删节点、钉住节点，并持久化 |
+| `control/` | 网关与控制台使用的 HTTP 端点 |
+| `testdata/` | 测试与端到端脚本使用的离线样本 |
+
+### Region 契约
+
+名为 `region-<LABEL>-<PORT>` 的组构成一个 region，标签是 `LABEL`，监听绑定 `<PORT>`。listener 自己声明的端口永远赢，组名不可能悄悄搬走一个监听。
+
+网关从控制端点读回端口，而不是解析名字，这样两侧不会漂移。
+
+### 控制端点
+
+只读，可安全暴露给监控方：
+
+| 端点 | 报告 |
+| --- | --- |
+| `GET /proxies` | 每个 region 的成员、当前节点、存活状态、实际选择算法 |
+| `GET /configs` | 监听列表（region → 端口） |
+| `GET /version` | `nak/1.0` 与运行时长 |
+| `GET /connections` | 最近 256 条转发记录（定长环形缓冲） |
+| `GET /traffic` | 进程生命周期内累计上下行字节 |
+| `GET /memory` | 运行时堆计数，用于免 profiler 核查 |
+| `GET /proxies/{name}/delay` | 对某 region 当前节点按需探测一次往返 |
+
+可写，供控制台使用：
+
+| 端点 | 行为 |
+| --- | --- |
+| `GET /nodes` | 列出全部节点、所属 region 与失败状态 |
+| `POST /nodes` | 新增节点，可顺带加入某个 region |
+| `DELETE /nodes?name=` | 移除节点及其全部成员资格 |
+| `POST /nodes/select` | 把某 region 钉到某个成员 |
+| `POST /regions/members` | 整体替换某 region 的成员表 |
+
+写操作要求 profile 里配置 `secret`，以 `Authorization: Bearer <secret>` 发送。内核在「可写 API + 无 secret + controller 绑定可路由地址」时拒绝启动，因为敞开的重配置端口是立足点，不是功能。回环绑定可以省略 secret。
+
+运维编辑持久化到 `override-path`（默认 `<profile>.override.yaml`），启动时回放。profile 始终是服务商的事实源，override 只记录运维改过的东西：运维新建的节点能扛过订阅刷新，被运维删掉的订阅节点也不会被刷新带回来。
+
+两条不变量由代码强制，而不只是写在文档里：region 不得失去全部可拨号成员；钉节点表达的是偏好——节点失效时故障转移照样离开它，所以钉住的死节点只会让 region 降级，不会让它死掉。
+
+### 运行
+
+两种模式，靠是否指定 profile 区分：
+
+```sh
+nak                      # 交互菜单：改端口、controller、secret
+nak -f /opt/nak/sub.yaml # serve，systemd 用的是这个
+nak -version             # 打印版本
+```
+
+这个区分是刻意的。systemd 永远带 `-f`，因此手滑敲下的 `nak` 会打开菜单，而不是启动第二个抢不到端口的实例，然后失败退出。菜单在没有终端时拒绝运行，而不是从管道读到 EOF 后空转。
+
+菜单编辑走解析后的 YAML 树，不走本内核的配置结构体，因为订阅 profile 里带着内核根本不读的 rules、DNS 和密钥——用残缺结构体回写会把它们删掉。每次保存都在 profile 旁写一份 `.bak`；改监听端口时同步改组名，让名字与绑定端口无法互相矛盾。
+
+### 构建与测试
+
+```sh
+./build.sh                                   # 本机平台，产物进 ./bin
+TARGET_OS=linux TARGET_ARCH=amd64 ./build.sh  # 交叉编译
+```
+
+```sh
+go test ./...              # 单元与离线端到端
+python e2e_check.py        # 对构建产物打真实流量
+python admin_e2e.py        # 演练可写 API，并证明流量随之改变
+python contract_check.py   # 校验 new-api 解析的 /proxies 载荷
+```
+
+`proxy/realprofile_test.go` 在 `testdata/prod-sub.yaml` 存在时读取它，缺失时跳过。该文件是真实订阅凭据，永不提交。
+
+### 部署
+
+```sh
+sudo ./install.sh          # 安装到 /opt/nak，启用 nak.service
+```
+
+回滚：`systemctl disable --now nak && systemctl enable --now mihomo`。
+
+### 文档
+
+设计与决策记录在 [`docs/nak-dev-docs/`](docs/nak-dev-docs/)。内存口径、region 契约、鉴权策略、override 语义、控制端点形状都由对应的 ADR 承载；`8-部署运维/TODO.md` 是待办的唯一事实源。
+
+---
+
+## English
+
+### What it is
+
+"Lightweight" is the design here, not modesty. The kernel handles only what an AI API gateway needs — one TCP connection to a known host — and refuses everything else. The footprint comes from that refusal.
+
+It exists because a general-purpose proxy kernel (mihomo) needed 94.6 MB to run on a 1.6 GB host that also runs Postgres, Redis, a gateway, and nginx. `nak` does only what the gateway needs, and idles at 19.6 MB.
+
+### Measured footprint
+
+Both kernels were measured on the same host (1.6 GB, Shanghai), which also runs Postgres, Redis, the gateway, and nginx. Figures come from `/proc/<pid>/status`, not from documentation.
 
 | | nak | mihomo | ratio |
 | --- | --- | --- | --- |
@@ -20,44 +157,26 @@ from documentation.
 | Threads idle | 8 | 8 | equal |
 | 40 concurrent relays | 29.7 MB | — | +10.1 MB |
 
-Binary size grew from 8.82 MB to 11.02 MB with the ADR-009 feature set: VMess,
-uTLS client fingerprints, REALITY, and the h2/gun transports. uTLS alone is
-1.84 MB because it forks all of `crypto/tls`; that is the cost of dialing the
-REALITY nodes modern subscriptions mostly ship.
+The binary grew from 8.82 MB to 11.02 MB with the ADR-009 feature set: VMess, uTLS client fingerprints, REALITY, and the h2/gun transports. uTLS alone is 1.84 MB because it forks all of `crypto/tls` — the price of dialling the REALITY nodes modern subscriptions mostly ship.
 
-The RSS rows above come from the deployment host and have not been re-sampled
-for this build. A same-profile A/B on Linux 6.18 (`/proc/<pid>/status` VmRSS,
-`testdata/e2e.yaml`) shows the delta the new code actually costs:
+The RSS rows above come from the deployment host and have not been re-sampled for this build. A same-profile A/B on Linux 6.18 (`/proc/<pid>/status` VmRSS, `testdata/e2e.yaml`) shows what the new code actually costs:
 
 | Build | Idle | 40 held connections |
 | --- | --- | --- |
 | `96f9f4a` (before ADR-009) | 8.14 MB | 8.35 MB |
 | this build | 8.8–9.1 MB | 9.08 MB |
 
-The absolute numbers are lower than the table above because that profile has two
-regions and no upstream traffic; only the difference is meaningful.
+The absolute numbers are lower than the table above because that profile has two regions and no upstream traffic; only the difference is meaningful.
 
-Under sustained load the resident set stays bounded: four rounds of 40 connections
-(160 in total) moved RSS from 29.7 MB to 39.8 MB while the open-handle count held
-flat at 14, so the growth is the collector's working set rather than a connection
-leak. A soft `GOMEMLIMIT` and `GODEBUG=madvdontneed=1` in the unit file keep that
-working set from being a permanent reservation — Go otherwise returns freed heap
-to the OS lazily and RSS reads high long after traffic stops.
+Under sustained load the resident set stays bounded: four rounds of 40 connections (160 in total) moved RSS from 29.7 MB to 39.8 MB while the open-handle count held flat at 14, so the growth is the collector's working set rather than a connection leak. A soft `GOMEMLIMIT` and `GODEBUG=madvdontneed=1` in the unit file keep that working set from becoming a permanent reservation — Go otherwise returns freed heap to the OS lazily, and RSS reads high long after traffic stops.
 
-Adding a feature that widens the scope should be weighed against these numbers,
-because the numbers are the point.
+Adding a feature that widens the scope should be weighed against these numbers, because the numbers are the point.
 
-It exists because a general-purpose proxy kernel (mihomo) needed 94.6 MB to run on
-a 1.6 GB host that also runs Postgres, Redis, a gateway, and nginx. `nak` does only
-what an AI API gateway needs — plain TCP through a known host — and fits in 19.6 MB.
+### What it deliberately does not do
 
-## What it deliberately does not do
+TUN, DNS interception, UDP relay, a rule engine, a geo database, and process matching are all absent. That omission is the entire reason for the memory difference, not an oversight. If a deployment needs any of them, use mihomo.
 
-TUN, DNS interception, UDP relay, a rule engine, a geo database, and process
-matching are all absent. That omission is the entire reason for the memory
-difference, not an oversight. If a deployment needs any of them, use mihomo.
-
-## Layout
+### Layout
 
 | Path | Role |
 | --- | --- |
@@ -70,24 +189,25 @@ difference, not an oversight. If a deployment needs any of them, use mihomo.
 | `control/` | HTTP endpoints the gateway and the console use |
 | `testdata/` | Offline fixtures used by tests and the end-to-end scripts |
 
-## Region contract
+### Region contract
 
-A group named `region-<LABEL>-<PORT>` becomes a region whose label is `LABEL` and
-whose listener binds `<PORT>`. The listener's own declared port always wins, so a
-group name can never silently move a listener.
+A group named `region-<LABEL>-<PORT>` becomes a region whose label is `LABEL` and whose listener binds `<PORT>`. The listener's own declared port always wins, so a group name can never silently move a listener.
 
-The gateway reads the port back from the control endpoint rather than parsing the
-name, which keeps the two sides from drifting.
+The gateway reads the port back from the control endpoint rather than parsing the name, which keeps the two sides from drifting.
 
-## Control endpoints
+### Control endpoints
 
 Read-only, safe to expose to a monitoring caller:
 
 | Endpoint | Reports |
 | --- | --- |
-| `GET /proxies` | Each region's members, selected node, and liveness |
-| `GET /configs` | Listeners |
+| `GET /proxies` | Each region's members, selected node, liveness, and selection algorithm |
+| `GET /configs` | The listener list (region → port) |
 | `GET /version` | `nak/1.0` and uptime |
+| `GET /connections` | The last 256 forwarded connections, fixed-size ring |
+| `GET /traffic` | Cumulative up/down bytes for the process lifetime |
+| `GET /memory` | Runtime heap counters, for checking a deployment without a profiler |
+| `GET /proxies/{name}/delay` | One on-demand round trip for a region's current node |
 
 Writable, for the console:
 
@@ -99,23 +219,13 @@ Writable, for the console:
 | `POST /nodes/select` | Pins a region to one of its members |
 | `POST /regions/members` | Replaces a region's member list |
 
-Writes require `secret` in the profile, sent as `Authorization: Bearer <secret>`.
-The kernel refuses to start with a writable API, no secret, and a controller bound
-to a routable address, because an open reconfiguration port is a foothold rather
-than a feature. A loopback bind may omit the secret.
+Writes require `secret` in the profile, sent as `Authorization: Bearer <secret>`. The kernel refuses to start with a writable API, no secret, and a controller bound to a routable address, because an open reconfiguration port is a foothold rather than a feature. A loopback bind may omit the secret.
 
-Operator edits persist to `override-path` (default `<profile>.override.yaml`) and
-are replayed at startup. The profile stays the provider's source of truth; the
-override records only what an operator changed. A node the operator created
-survives a profile refresh, and a subscription node the operator removed stays
-removed.
+Operator edits persist to `override-path` (default `<profile>.override.yaml`) and are replayed at startup. The profile stays the provider's source of truth; the override records only what an operator changed. A node the operator created survives a profile refresh, and a subscription node the operator removed stays removed.
 
-Two invariants are enforced rather than merely documented: a region cannot be left
-with no dialable members, and pinning a node expresses preference — failover still
-moves off it if it stops working, so a pinned dead node degrades a region instead
-of killing it.
+Two invariants are enforced rather than merely documented: a region cannot be left with no dialable members, and pinning a node expresses preference — failover still moves off it if it stops working, so a pinned dead node degrades a region instead of killing it.
 
-## Running
+### Running
 
 Two modes, separated by whether a profile is named:
 
@@ -125,25 +235,16 @@ nak -f /opt/nak/sub.yaml # serve, which is what the systemd unit does
 nak -version             # print the version
 ```
 
-The split is deliberate. systemd always passes `-f`, so a stray `nak` typed by
-hand opens the menu instead of starting a second kernel that fails to bind the
-same ports. The menu refuses to run without a terminal rather than reading
-end-of-file from a pipe and spinning.
+The split is deliberate. systemd always passes `-f`, so a stray `nak` typed by hand opens the menu instead of starting a second kernel that fails to bind the same ports. The menu refuses to run without a terminal rather than reading end-of-file from a pipe and spinning.
 
-Menu edits go through the parsed YAML tree, not through this kernel's own config
-struct, because a subscription profile carries rules, DNS, and keys the kernel
-never reads — round-tripping a partial struct would delete them. Every save writes
-a `.bak` beside the profile, and changing a listener port also renames its region
-group so the name and the bind port cannot disagree.
+Menu edits go through the parsed YAML tree, not through this kernel's own config struct, because a subscription profile carries rules, DNS, and keys the kernel never reads — round-tripping a partial struct would delete them. Every save writes a `.bak` beside the profile, and changing a listener port also renames its region group so the name and the bind port cannot disagree.
 
-## Building
+### Building and testing
 
 ```sh
-./build.sh                 # host platform, into ./bin
-TARGET_OS=linux TARGET_ARCH=amd64 ./build.sh
+./build.sh                                   # host platform, into ./bin
+TARGET_OS=linux TARGET_ARCH=amd64 ./build.sh  # cross-compile
 ```
-
-## Testing
 
 ```sh
 go test ./...              # unit and offline end-to-end
@@ -152,13 +253,16 @@ python admin_e2e.py        # exercises the writable API and proves traffic follo
 python contract_check.py   # verifies the /proxies payload new-api parses
 ```
 
-`proxy/realprofile_test.go` reads `testdata/prod-sub.yaml` when it exists and skips
-otherwise. That file holds live subscription credentials, so it is never committed.
+`proxy/realprofile_test.go` reads `testdata/prod-sub.yaml` when it exists and skips otherwise. That file holds live subscription credentials, so it is never committed.
 
-## Deploying
+### Deploying
 
 ```sh
 sudo ./install.sh          # installs to /opt/nak, enables nak.service
 ```
 
 Rollback: `systemctl disable --now nak && systemctl enable --now mihomo`.
+
+### Docs
+
+The design and decision record lives in [`docs/nak-dev-docs/`](docs/nak-dev-docs/). Memory methodology, the region contract, the auth policy, override semantics, and the endpoint shapes each have an ADR; `8-部署运维/TODO.md` is the single source of truth for open work.
