@@ -57,6 +57,12 @@ func Build(profile *config.Profile, logger interface {
 
 	added := 0
 	for _, entry := range profile.Proxies {
+		// A process-level fingerprint applies to every node that does not name its
+		// own, which is how a subscription sets one value for all of them.
+		if strings.TrimSpace(entry.ClientFingerprint) == "" {
+			entry.ClientFingerprint = profile.GlobalClientFingerprint
+		}
+		warnIgnoredOptions(entry, profile.TCPConcurrent, logger)
 		dialer, err := buildOne(entry)
 		if err != nil {
 			// A subscription often carries node types this kernel does not
@@ -79,12 +85,45 @@ func Build(profile *config.Profile, logger interface {
 	return dialers, nil
 }
 
+// warnedOptions deduplicates the once-per-process warnings below. A subscription
+// usually repeats the same ignored option on every node, and a wall of identical
+// lines hides the one that matters.
+var warnedOptions sync.Map
+
+// warnIgnoredOptions reports options this kernel parses but does not act on.
+// Accepting them silently is worse than not parsing them, because the operator
+// then believes the declaration took effect.
+func warnIgnoredOptions(entry config.ProxyEntry, tcpConcurrent bool, logger interface {
+	Warn(msg string, args ...any)
+}) {
+	warnOnce := func(key, message string, args ...any) {
+		if _, loaded := warnedOptions.LoadOrStore(key, struct{}{}); loaded {
+			return
+		}
+		logger.Warn(message, args...)
+	}
+
+	if entry.UDP || strings.TrimSpace(entry.UDPRelayMode) != "" {
+		warnOnce("udp", "udp relay is not implemented; the node's udp options have no effect", "node", entry.Name)
+	}
+	if tcpConcurrent {
+		warnOnce("tcp-concurrent", "tcp-concurrent is not implemented")
+	}
+	if entry.CongestionController != "" {
+		warnOnce("congestion-controller",
+			"congestion-controller cannot be selected on this QUIC stack; the default sender is used",
+			"node", entry.Name, "value", entry.CongestionController)
+	}
+}
+
 func buildOne(entry config.ProxyEntry) (Dialer, error) {
 	switch strings.ToLower(entry.Type) {
 	case "socks5", "socks":
 		return newSocks5Dialer(entry)
 	case "http":
 		return newHTTPDialer(entry)
+	case "vmess":
+		return newVMessDialer(entry)
 	case "vless":
 		return newVLESSDialer(entry)
 	case "tuic":

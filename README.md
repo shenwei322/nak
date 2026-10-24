@@ -15,10 +15,17 @@ from documentation.
 
 | | nak | mihomo | ratio |
 | --- | --- | --- | --- |
-| Binary (linux/amd64) | 8.82 MB | 59.10 MB | 6.7× smaller |
+| Binary (linux/amd64) | 11.02 MB | 59.10 MB | 5.4× smaller |
 | Idle RSS | 19.6 MB | 94.6 MB | 4.8× less |
 | Threads idle | 8 | 8 | equal |
 | 40 concurrent relays | 29.7 MB | — | +10.1 MB |
+
+Binary size grew from 8.82 MB to 11.02 MB with the ADR-009 feature set: VMess,
+uTLS client fingerprints, REALITY, and the h2/gun transports. uTLS alone is
+1.44 MB because it forks all of `crypto/tls`; that is the cost of dialing the
+REALITY nodes modern subscriptions mostly ship. The RSS rows above were sampled
+on the previous build and must be re-measured on the target host before capacity
+planning.
 
 Under sustained load the resident set stays bounded: four rounds of 40 connections
 (160 in total) moved RSS from 29.7 MB to 39.8 MB while the open-handle count held
@@ -46,7 +53,7 @@ difference, not an oversight. If a deployment needs any of them, use mihomo.
 | --- | --- |
 | `main.go` | Loads the profile, builds the registry, opens one listener per region |
 | `config/` | Profile parsing and validation |
-| `proxy/` | One dialer per node protocol: `vless`, `tuic`, `trojan`, `socks5`, `http` |
+| `proxy/` | One dialer per node protocol: `vmess`, `vless`, `tuic`, `trojan`, `socks5`, `http`, over tcp, ws, grpc, h2 or httpupgrade |
 | `region/` | Region groups, health checking, failover selection |
 | `socks/` | Inbound SOCKS5 server, one per region |
 | `admin/` | Operator edits: add, remove, and pin nodes, with persistence |

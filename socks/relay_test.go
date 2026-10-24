@@ -73,7 +73,7 @@ func TestRelayIdleTimeoutClosesStalledConnection(t *testing.T) {
 	relayDone := make(chan struct{})
 	go func() {
 		// A deliberately short idle window so the test is fast.
-		relayWithIdleTimeout(clientSide, upstreamSide, 400*time.Millisecond)
+		relayWithIdleTimeout(clientSide, upstreamSide, 400*time.Millisecond, nil)
 		close(relayDone)
 	}()
 
@@ -102,7 +102,7 @@ func TestRelayIdleTimeoutKeepsActiveConnection(t *testing.T) {
 
 	relayDone := make(chan struct{})
 	go func() {
-		relayWithIdleTimeout(clientSide, upstreamSide, 600*time.Millisecond)
+		relayWithIdleTimeout(clientSide, upstreamSide, 600*time.Millisecond, nil)
 		close(relayDone)
 	}()
 

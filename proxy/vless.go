@@ -28,7 +28,7 @@ type vlessDialer struct {
 	address   string
 	entry     config.ProxyEntry
 	client    *vless.Client
-	tlsConfig *tls.Config
+	tlsClient *nodeTLS
 }
 
 func newVLESSDialer(entry config.ProxyEntry) (Dialer, error) {
@@ -44,21 +44,9 @@ func newVLESSDialer(entry config.ProxyEntry) (Dialer, error) {
 		return nil, fmt.Errorf("vless client: %w", err)
 	}
 
-	// A node may reach the CDN over plain TCP and only wrap the WebSocket in TLS,
-	// so the TLS decision follows the "tls" flag, not the transport.
-	var tlsConfig *tls.Config
-	if entry.TLS {
-		tlsConfig = &tls.Config{
-			ServerName:         entry.TLSServerName(),
-			InsecureSkipVerify: entry.SkipCertVerify,
-			MinVersion:         tls.VersionTLS12,
-			// HTTP/2 must not be offered for a WebSocket handshake, and VLESS over
-			// plain TLS carries its own framing.
-			NextProtos: []string{"http/1.1"},
-		}
-		if pinned := strings.TrimSpace(entry.Fingerprint); pinned != "" {
-			verifyPinnedCertificate(tlsConfig, pinned)
-		}
+	tlsClient, err := newNodeTLS(entry)
+	if err != nil {
+		return nil, fmt.Errorf("vless tls: %w", err)
 	}
 
 	return &vlessDialer{
@@ -66,7 +54,7 @@ func newVLESSDialer(entry config.ProxyEntry) (Dialer, error) {
 		address:   net.JoinHostPort(entry.Server, strconv.Itoa(entry.Port)),
 		entry:     entry,
 		client:    client,
-		tlsConfig: tlsConfig,
+		tlsClient: tlsClient,
 	}, nil
 }
 
@@ -80,7 +68,7 @@ func (d *vlessDialer) DialContext(ctx context.Context, address string) (net.Conn
 		return nil, fmt.Errorf("invalid destination %q", address)
 	}
 
-	transport, err := d.dialTransport(ctx)
+	transport, err := dialNodeTransport(ctx, d.entry, d.tlsClient)
 	if err != nil {
 		return nil, err
 	}
@@ -97,35 +85,10 @@ func (d *vlessDialer) DialContext(ctx context.Context, address string) (net.Conn
 	return conn, nil
 }
 
-// dialTransport opens the byte stream VLESS runs over: either a WebSocket tunnel
-// or a plain (optionally TLS) TCP connection.
-func (d *vlessDialer) dialTransport(ctx context.Context) (net.Conn, error) {
-	if d.entry.UsesWebSocket() {
-		return dialWebSocket(ctx, d.entry, d.tlsConfig)
-	}
-
-	rawConn, err := dialTCP(ctx, d.address)
-	if err != nil {
-		return nil, err
-	}
-
-	if d.tlsConfig == nil {
-		return rawConn, nil
-	}
-
-	_ = rawConn.SetDeadline(handshakeDeadline(ctx))
-	tlsConn := tls.Client(rawConn, d.tlsConfig)
-	if err := tlsConn.HandshakeContext(ctx); err != nil {
-		rawConn.Close()
-		return nil, fmt.Errorf("vless tls handshake: %w", err)
-	}
-	return tlsConn, nil
-}
-
 // verifyPinnedCertificate installs a check that accepts only the certificate whose
 // SHA-256 fingerprint the profile declares. The pin replaces CA validation because
 // a CDN-fronted node presents a certificate for a different name than it is dialed
-// by, and the profile's SI names that host.
+// by, and the profile's SNI names that host.
 func verifyPinnedCertificate(tlsConfig *tls.Config, expectedHex string) {
 	want := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(expectedHex), ":", ""))
 

@@ -211,3 +211,68 @@ func TestNewServerRefusesOpenWritesOnPublicBind(t *testing.T) {
 	_, err = NewServer(manager, registry, adminManager, testLogger{}, config.Settings{ExternalController: "127.0.0.1:9091"})
 	require.NoError(t, err)
 }
+
+// TestConfigsOmitsUnimplementedModes proves the response no longer claims a rule
+// engine or concurrent dialing exists. Those keys used to carry mihomo's shape
+// while nothing behind them was implemented.
+func TestConfigsOmitsUnimplementedModes(t *testing.T) {
+	recorder := get(t, newTestServer(t), "/configs")
+	require.Equal(t, http.StatusOK, recorder.Code)
+
+	var payload map[string]any
+	require.NoError(t, decodeResponse(recorder, &payload))
+	assert.NotContains(t, payload, "mode")
+	assert.NotContains(t, payload, "tcp-concurrent")
+	assert.Contains(t, payload, "listeners")
+}
+
+// TestConnectionsAndTrafficReportCounters covers the two observability endpoints:
+// a forwarded stream shows up in the connection log and its bytes in the counters.
+func TestConnectionsAndTrafficReportCounters(t *testing.T) {
+	server := newTestServer(t)
+	slot := server.manager.BeginConnection("US", "node-a", "example.com:443")
+	server.manager.Traffic().Up.Add(120)
+	server.manager.Traffic().Down.Add(340)
+
+	var connections struct {
+		Connections []region.Connection `json:"connections"`
+	}
+	recorder := get(t, server, "/connections")
+	require.Equal(t, http.StatusOK, recorder.Code)
+	require.NoError(t, decodeResponse(recorder, &connections))
+	require.Len(t, connections.Connections, 1)
+	assert.Equal(t, "example.com:443", connections.Connections[0].Destination)
+	assert.Equal(t, "US", connections.Connections[0].Region)
+
+	var traffic struct {
+		Up   int64 `json:"up"`
+		Down int64 `json:"down"`
+	}
+	recorder = get(t, server, "/traffic")
+	require.Equal(t, http.StatusOK, recorder.Code)
+	require.NoError(t, decodeResponse(recorder, &traffic))
+	assert.Equal(t, int64(120), traffic.Up)
+	assert.Equal(t, int64(340), traffic.Down)
+
+	server.manager.FinishConnection(slot)
+	assert.NotZero(t, server.manager.Connections()[0].Ended)
+}
+
+// TestProxyDelayRejectsUnknownRegion proves the probe reports a failure instead of
+// answering with a fabricated latency.
+func TestProxyDelayRejectsUnknownRegion(t *testing.T) {
+	recorder := get(t, newTestServer(t), "/proxies/region-XX-7901/delay")
+	assert.Equal(t, http.StatusGatewayTimeout, recorder.Code)
+}
+
+// TestMemoryReportsHeap keeps the memory endpoint wired to the runtime counters.
+func TestMemoryReportsHeap(t *testing.T) {
+	recorder := get(t, newTestServer(t), "/memory")
+	require.Equal(t, http.StatusOK, recorder.Code)
+
+	var payload struct {
+		HeapInuse uint64 `json:"heap_inuse"`
+	}
+	require.NoError(t, decodeResponse(recorder, &payload))
+	assert.Positive(t, payload.HeapInuse)
+}

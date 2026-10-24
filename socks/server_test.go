@@ -195,3 +195,29 @@ func TestServerServeStopsOnContextCancel(t *testing.T) {
 		t.Fatal("Serve did not return after cancellation")
 	}
 }
+
+// TestHandshakeRefusesWhenNoAuthIsNotOffered proves the server does not claim a
+// method the client never offered. Replying 0x00 there made a client believe an
+// authentication step had been satisfied.
+func TestHandshakeRefusesWhenNoAuthIsNotOffered(t *testing.T) {
+	client, server := newPipePair(t)
+	_ = client.SetDeadline(time.Now().Add(5 * time.Second))
+
+	serverConn := &Server{}
+
+	result := make(chan error, 1)
+	go func() {
+		_, err := serverConn.handshake(server)
+		result <- err
+	}()
+
+	// Version 5, one method, username/password only.
+	_, err := client.Write([]byte{0x05, 0x01, 0x02})
+	require.NoError(t, err)
+
+	reply := make([]byte, 2)
+	_, err = io.ReadFull(client, reply)
+	require.NoError(t, err)
+	assert.Equal(t, []byte{0x05, 0xFF}, reply)
+	assert.Error(t, <-result)
+}

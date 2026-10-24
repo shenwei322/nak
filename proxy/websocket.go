@@ -2,12 +2,10 @@ package proxy
 
 import (
 	"context"
-	"crypto/tls"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -91,8 +89,26 @@ func (c *wsConn) SetWriteDeadline(t time.Time) error { return c.conn.SetWriteDea
 //
 // The Host header and path are supplied by the profile, because a CDN-fronted node
 // routes on them and refuses a request that uses the dial address instead.
-func dialWebSocket(ctx context.Context, entry config.ProxyEntry, tlsConfig *tls.Config) (net.Conn, error) {
-	address := net.JoinHostPort(entry.Server, strconv.Itoa(entry.Port))
+//
+// TLS is established before the WebSocket handshake rather than through
+// gorilla's TLSClientConfig, because a profile with a client-fingerprint or
+// reality-opts needs uTLS to own that handshake.
+func dialWebSocket(ctx context.Context, entry config.ProxyEntry, tlsClient *nodeTLS) (net.Conn, error) {
+	address := nodeAddress(entry)
+
+	raw, err := dialTCP(ctx, address)
+	if err != nil {
+		return nil, err
+	}
+	base := raw
+	if tlsClient != nil {
+		_ = raw.SetDeadline(handshakeDeadline(ctx))
+		base, err = tlsClient.handshake(ctx, raw)
+		if err != nil {
+			raw.Close()
+			return nil, err
+		}
+	}
 
 	headers := http.Header{}
 	if entry.WSOpts != nil {
@@ -101,32 +117,28 @@ func dialWebSocket(ctx context.Context, entry config.ProxyEntry, tlsConfig *tls.
 		}
 	}
 
+	used := false
 	dialer := &websocket.Dialer{
 		HandshakeTimeout: 15 * time.Second,
-		// The network argument is dropped because dialTCP resolves and prefers
-		// IPv4, which a CDN-fronted node needs when the host has no IPv6 route.
-		NetDialContext: func(dialCtx context.Context, _ string, addr string) (net.Conn, error) {
-			return dialTCP(dialCtx, addr)
+		NetDialContext: func(context.Context, string, string) (net.Conn, error) {
+			if used {
+				return nil, fmt.Errorf("websocket dialer reused a single connection")
+			}
+			used = true
+			return base, nil
 		},
 	}
 
-	// ws means a plaintext WebSocket; wss adds TLS. A node declaring tls:true but
-	// network:ws expects TLS first, which is the common CDN-fronted setup.
-	scheme := "ws"
-	if tlsConfig != nil {
-		scheme = "wss"
-		dialer.TLSClientConfig = tlsConfig
-	}
-
-	url := fmt.Sprintf("%s://%s%s", scheme, address, entry.WebSocketPath())
-
+	url := fmt.Sprintf("ws://%s%s", address, entry.WebSocketPath())
 	conn, response, err := dialer.DialContext(ctx, url, headers)
 	if err != nil {
+		base.Close()
 		if response != nil {
 			// The status explains most CDN rejections, so surface it.
 			return nil, fmt.Errorf("websocket handshake: %w (status %d)", err, response.StatusCode)
 		}
 		return nil, fmt.Errorf("websocket handshake: %w", err)
 	}
+	_ = base.SetDeadline(time.Time{})
 	return &wsConn{conn: conn}, nil
 }

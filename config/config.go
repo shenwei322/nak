@@ -63,6 +63,17 @@ type ProxyEntry struct {
 	// WSOpts describes the WebSocket transport, which most CDN-fronted nodes
 	// require. Ignoring it makes such a node fail on first use.
 	WSOpts *WSOptions `yaml:"ws-opts"`
+	// GrpcOpts describes the gRPC transport.
+	GrpcOpts *GrpcOptions `yaml:"grpc-opts"`
+	// H2Opts describes the HTTP/2 transport.
+	H2Opts *H2Options `yaml:"h2-opts"`
+	// HTTPUpgradeOpts describes the HTTPUpgrade transport.
+	HTTPUpgradeOpts *HTTPUpgradeOptions `yaml:"httpupgrade-opts"`
+	// RealityOpts enables the REALITY handshake. It needs a client fingerprint
+	// to present: a REALITY server rejects a bare Go ClientHello.
+	RealityOpts *RealityOptions `yaml:"reality-opts"`
+	// Security is the VMess cipher. "auto" lets the client pick.
+	Security string `yaml:"security"`
 	// Congestion control for QUIC-based nodes.
 	CongestionController string `yaml:"congestion-controller"`
 	// ALPN is needed by QUIC-based transports.
@@ -79,6 +90,30 @@ type ProxyEntry struct {
 type WSOptions struct {
 	Path    string            `yaml:"path"`
 	Headers map[string]string `yaml:"headers"`
+}
+
+// GrpcOptions is the gRPC transport configuration.
+type GrpcOptions struct {
+	ServiceName string `yaml:"grpc-service-name"`
+}
+
+// H2Options is the HTTP/2 transport configuration.
+type H2Options struct {
+	Host []string `yaml:"host"`
+	Path string   `yaml:"path"`
+}
+
+// HTTPUpgradeOptions is the HTTPUpgrade transport configuration. It reuses the
+// WebSocket option shape because both are an HTTP request followed by a stream.
+type HTTPUpgradeOptions struct {
+	Path    string            `yaml:"path"`
+	Headers map[string]string `yaml:"headers"`
+}
+
+// RealityOptions is the REALITY handshake configuration.
+type RealityOptions struct {
+	PublicKey string `yaml:"public-key"`
+	ShortID   string `yaml:"short-id"`
 }
 
 // TLSServerName returns the name to present in the handshake. Providers use
@@ -112,6 +147,68 @@ func (p ProxyEntry) UsesWebSocket() bool {
 	return strings.EqualFold(strings.TrimSpace(p.Network), "ws")
 }
 
+// UsesGrpc reports whether the entry's transport is gRPC.
+func (p ProxyEntry) UsesGrpc() bool {
+	return strings.EqualFold(strings.TrimSpace(p.Network), "grpc")
+}
+
+// UsesH2 reports whether the entry's transport is HTTP/2.
+func (p ProxyEntry) UsesH2() bool {
+	return strings.EqualFold(strings.TrimSpace(p.Network), "h2")
+}
+
+// UsesHTTPUpgrade reports whether the entry's transport is HTTPUpgrade.
+func (p ProxyEntry) UsesHTTPUpgrade() bool {
+	network := strings.TrimSpace(p.Network)
+	return strings.EqualFold(network, "httpupgrade") || strings.EqualFold(network, "http-upgrade")
+}
+
+// GrpcServiceName returns the gRPC service name, defaulting to the name gun
+// implementations use when the profile omits it.
+func (p ProxyEntry) GrpcServiceName() string {
+	if p.GrpcOpts != nil {
+		if name := strings.TrimSpace(p.GrpcOpts.ServiceName); name != "" {
+			return name
+		}
+	}
+	return "GunService"
+}
+
+// H2Path returns the HTTP/2 request path, defaulting to root.
+func (p ProxyEntry) H2Path() string {
+	if p.H2Opts != nil {
+		if path := strings.TrimSpace(p.H2Opts.Path); path != "" {
+			return ensureLeadingSlash(path)
+		}
+	}
+	return "/"
+}
+
+// HTTPUpgradePath returns the HTTPUpgrade request path, defaulting to root.
+func (p ProxyEntry) HTTPUpgradePath() string {
+	if p.HTTPUpgradeOpts != nil {
+		if path := strings.TrimSpace(p.HTTPUpgradeOpts.Path); path != "" {
+			return ensureLeadingSlash(path)
+		}
+	}
+	return "/"
+}
+
+// HTTPUpgradeHeaders returns the extra headers the profile asked for.
+func (p ProxyEntry) HTTPUpgradeHeaders() map[string]string {
+	if p.HTTPUpgradeOpts != nil {
+		return p.HTTPUpgradeOpts.Headers
+	}
+	return nil
+}
+
+func ensureLeadingSlash(path string) string {
+	if strings.HasPrefix(path, "/") {
+		return path
+	}
+	return "/" + path
+}
+
 // ProxyGroup is a selector or latency-test group.
 type ProxyGroup struct {
 	Name      string   `yaml:"name"`
@@ -120,7 +217,9 @@ type ProxyGroup struct {
 	URL       string   `yaml:"url"`
 	Interval  int      `yaml:"interval"`
 	Tolerance int      `yaml:"tolerance"`
-	Lazy      bool     `yaml:"lazy"`
+	// Lazy is a pointer so "unset" and "explicitly false" stay distinguishable:
+	// unset keeps the ADR-006 behaviour of not polling an idle region.
+	Lazy *bool `yaml:"lazy"`
 }
 
 // Listener is an inbound SOCKS listener bound to one group.

@@ -14,6 +14,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -73,8 +75,12 @@ func NewServer(manager *region.Manager, registry *proxy.Registry, adminManager *
 	// The gateway reads /proxies and looks for region-* groups, which is the same
 	// contract a full kernel exposes.
 	mux.HandleFunc("/proxies", server.handleProxies)
+	mux.HandleFunc("/proxies/", server.handleProxyPath)
 	mux.HandleFunc("/configs", server.handleConfigs)
 	mux.HandleFunc("/version", server.handleVersion)
+	mux.HandleFunc("/connections", server.handleConnections)
+	mux.HandleFunc("/traffic", server.handleTraffic)
+	mux.HandleFunc("/memory", server.handleMemory)
 	mux.HandleFunc("/nodes", server.handleNodes)
 	mux.HandleFunc("/nodes/select", server.handleSelectNode)
 	mux.HandleFunc("/regions/members", server.handleRegionMembers)
@@ -148,7 +154,7 @@ func (s *Server) handleProxies(w http.ResponseWriter, r *http.Request) {
 			All:   snapshot.Members,
 			Now:   snapshot.Now,
 			Alive: snapshot.Alive,
-			Type:  "url-test",
+			Type:  snapshot.Type,
 		}
 	}
 	// DIRECT is expected by callers that enumerate every entry.
@@ -164,11 +170,93 @@ func (s *Server) handleConfigs(w http.ResponseWriter, r *http.Request) {
 	}
 	// A full kernel reports its whole configuration here. This kernel reports the
 	// few fields a caller can act on, so nothing implies support that is absent.
+	// mode and tcp-concurrent are deliberately omitted: neither a rule engine nor
+	// concurrent dialing exists, and reporting mihomo's shape for them told a
+	// caller those switches did something.
 	writeJSON(w, map[string]any{
-		"mode":           "rule",
-		"log-level":      s.settings.LogLevel.String(),
-		"tcp-concurrent": true,
-		"listeners":      s.manager.Endpoints(),
+		"log-level": s.settings.LogLevel.String(),
+		"listeners": s.manager.Endpoints(),
+	})
+}
+
+// handleProxyPath serves the per-proxy sub-resources Clash consoles expect.
+// Only the delay probe is implemented; a management call that does not exist is
+// reported rather than answered with an empty success.
+func (s *Server) handleProxyPath(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+
+	path := strings.TrimPrefix(r.URL.Path, "/proxies/")
+	if !strings.HasSuffix(path, "/delay") {
+		writeError(w, http.StatusNotFound, "unknown proxy sub-resource")
+		return
+	}
+	name, err := url.PathUnescape(strings.TrimSuffix(path, "/delay"))
+	if err != nil || strings.TrimSpace(name) == "" {
+		writeError(w, http.StatusBadRequest, "invalid proxy name")
+		return
+	}
+
+	timeout := 5 * time.Second
+	if raw := r.URL.Query().Get("timeout"); raw != "" {
+		milliseconds, err := strconv.Atoi(raw)
+		if err != nil || milliseconds <= 0 {
+			writeError(w, http.StatusBadRequest, "timeout must be a positive number of milliseconds")
+			return
+		}
+		timeout = time.Duration(milliseconds) * time.Millisecond
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	defer cancel()
+
+	latency, err := s.manager.MeasureRegion(ctx, name)
+	if err != nil {
+		writeError(w, http.StatusGatewayTimeout, err.Error())
+		return
+	}
+	writeJSON(w, map[string]any{"delay": latency.Milliseconds()})
+}
+
+// handleConnections reports the retained connection log.
+func (s *Server) handleConnections(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	writeJSON(w, map[string]any{"connections": s.manager.Connections()})
+}
+
+// handleTraffic reports byte counters since start.
+func (s *Server) handleTraffic(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	traffic := s.manager.Traffic()
+	writeJSON(w, map[string]any{
+		"up":   traffic.Up.Load(),
+		"down": traffic.Down.Load(),
+	})
+}
+
+// handleMemory reports the Go runtime's view of the heap. It reads the same
+// counters the memory discipline is measured against, so an operator can check
+// a deployment without attaching a profiler.
+func (s *Server) handleMemory(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	var stats runtime.MemStats
+	runtime.ReadMemStats(&stats)
+	writeJSON(w, map[string]any{
+		"heap_inuse": stats.HeapInuse,
+		"heap_sys":   stats.HeapSys,
+		"sys":        stats.Sys,
+		"num_gc":     stats.NumGC,
 	})
 }
 

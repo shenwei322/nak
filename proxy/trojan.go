@@ -3,7 +3,6 @@ package proxy
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/tls"
 	"encoding/hex"
 	"fmt"
 	"net"
@@ -16,11 +15,11 @@ import (
 // trojanDialer carries traffic through a Trojan node, which is TLS with a
 // password-authenticated request header.
 type trojanDialer struct {
-	name       string
-	address    string
-	password   string
-	serverName string
-	tlsConfig  *tls.Config
+	name      string
+	address   string
+	password  string
+	entry     config.ProxyEntry
+	tlsClient *nodeTLS
 }
 
 func newTrojanDialer(entry config.ProxyEntry) (Dialer, error) {
@@ -31,21 +30,20 @@ func newTrojanDialer(entry config.ProxyEntry) (Dialer, error) {
 		return nil, fmt.Errorf("trojan node needs a password")
 	}
 
-	serverName := entry.ServerName
-	if serverName == "" {
-		serverName = entry.Server
+	// Trojan is TLS by definition. A profile that omits the flag still gets TLS
+	// rather than a plaintext connection the server would reject.
+	entry.TLS = true
+	tlsClient, err := newNodeTLS(entry)
+	if err != nil {
+		return nil, fmt.Errorf("trojan tls: %w", err)
 	}
+
 	return &trojanDialer{
-		name:       entry.Name,
-		address:    net.JoinHostPort(entry.Server, strconv.Itoa(entry.Port)),
-		password:   entry.Password,
-		serverName: serverName,
-		tlsConfig: &tls.Config{
-			ServerName:         serverName,
-			InsecureSkipVerify: entry.SkipCertVerify,
-			MinVersion:         tls.VersionTLS12,
-			NextProtos:         []string{"http/1.1"},
-		},
+		name:      entry.Name,
+		address:   net.JoinHostPort(entry.Server, strconv.Itoa(entry.Port)),
+		password:  entry.Password,
+		entry:     entry,
+		tlsClient: tlsClient,
 	}, nil
 }
 
@@ -61,17 +59,16 @@ func (d *trojanDialer) DialContext(ctx context.Context, address string) (net.Con
 		return nil, fmt.Errorf("destination port: %w", err)
 	}
 
-	rawConn, err := dialTCP(ctx, d.address)
+	transport, err := dialNodeTransport(ctx, d.entry, d.tlsClient)
 	if err != nil {
 		return nil, err
 	}
 
-	_ = rawConn.SetDeadline(handshakeDeadline(ctx))
+	_ = transport.SetDeadline(handshakeDeadline(ctx))
 
-	tlsConn := tls.Client(rawConn, d.tlsConfig)
-	if err := tlsConn.HandshakeContext(ctx); err != nil {
-		rawConn.Close()
-		return nil, fmt.Errorf("trojan tls handshake: %w", err)
+	if len(host) > 255 {
+		transport.Close()
+		return nil, fmt.Errorf("trojan destination hostname too long")
 	}
 
 	// The request is the password hash, CRLF, the SOCKS-style address, CRLF.
@@ -83,11 +80,11 @@ func (d *trojanDialer) DialContext(ctx context.Context, address string) (net.Con
 	header = append(header, byte(port>>8), byte(port))
 	header = append(header, '\r', '\n')
 
-	if _, err := tlsConn.Write(header); err != nil {
-		rawConn.Close()
+	if _, err := transport.Write(header); err != nil {
+		transport.Close()
 		return nil, fmt.Errorf("trojan request: %w", err)
 	}
 
-	_ = rawConn.SetDeadline(time.Time{})
-	return tlsConn, nil
+	_ = transport.SetDeadline(time.Time{})
+	return transport, nil
 }

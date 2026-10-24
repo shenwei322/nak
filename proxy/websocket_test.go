@@ -158,7 +158,8 @@ func TestVLESSDialerUsesWebSocketWhenDeclared(t *testing.T) {
 	require.NoError(t, err)
 
 	// The transport must be a WebSocket-backed stream, not a bare socket.
-	transport, err := dialer.(*vlessDialer).dialTransport(context.Background())
+	vless := dialer.(*vlessDialer)
+	transport, err := dialNodeTransport(context.Background(), vless.entry, vless.tlsClient)
 	require.NoError(t, err)
 	defer transport.Close()
 	assert.IsType(t, &wsConn{}, transport)

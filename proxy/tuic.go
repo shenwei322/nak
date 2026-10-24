@@ -95,10 +95,10 @@ func newTUICDialer(entry config.ProxyEntry) (Dialer, error) {
 		MaxIncomingStreams:   1024,
 		KeepAlivePeriod:      20 * time.Second,
 		HandshakeIdleTimeout: 10 * time.Second,
-	}
-	if strings.EqualFold(entry.CongestionController, "bbr") {
-		// quic-go uses its own sender; the declaration is accepted so a profile
-		// carrying it loads, and the default sender is used.
+		// reduce-rtt asks to resume with 0-RTT, which quic-go exposes as Allow0RTT.
+		// It is a hint: a server that did not issue a session ticket still gets a
+		// full handshake.
+		Allow0RTT: entry.ReduceRTT,
 	}
 
 	return &tuicDialer{

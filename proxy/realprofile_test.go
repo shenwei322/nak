@@ -75,7 +75,7 @@ func TestBuildRealProfileKeepsWebSocketTransport(t *testing.T) {
 		}
 		if vless.entry.UsesWebSocket() {
 			wsCount++
-			assert.NotNil(t, vless.tlsConfig, "a CDN-fronted node declares tls")
+			assert.NotNil(t, vless.tlsClient, "a CDN-fronted node declares tls")
 			assert.NotEmpty(t, vless.entry.WebSocketPath(), "the path must survive parsing")
 		}
 	}

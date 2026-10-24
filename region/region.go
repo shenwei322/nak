@@ -10,6 +10,7 @@ package region
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"fmt"
 	"net"
 	"sort"
@@ -53,6 +54,9 @@ type Manager struct {
 	mu        sync.RWMutex
 	regions   map[string]*Region
 	endpoints []Endpoint
+
+	traffic     Traffic
+	connections connectionLog
 }
 
 // Region is one exit region with its candidate nodes.
@@ -62,6 +66,12 @@ type Region struct {
 	Target    string
 	Interval  time.Duration
 	Tolerance int
+	// Mode is the selection algorithm: url-test (fastest), select (pinned),
+	// fallback (first working in member order) or load-balance (round robin).
+	Mode string
+	// Lazy skips a sweep while the region carries no traffic. It is true unless
+	// the profile explicitly disables it, because ADR-006 makes idle polling free.
+	Lazy bool
 
 	// membersMu guards Members, which an operator can replace while connections
 	// are being forwarded through this region.
@@ -70,6 +80,8 @@ type Region struct {
 
 	// active is the index of the node currently preferred.
 	active atomic.Int32
+	// roundRobin advances the starting index for load-balance groups.
+	roundRobin atomic.Uint32
 	// inFlight counts live forwarded connections, which drives lazy polling.
 	inFlight atomic.Int32
 	// lastCheck is the unix time of the last completed health sweep.
@@ -151,6 +163,11 @@ func (m *Manager) Initialize(profile *config.Profile) error {
 			listen = "0.0.0.0"
 		}
 
+		lazy := true
+		if group.Lazy != nil {
+			lazy = *group.Lazy
+		}
+
 		m.regions[label] = &Region{
 			Name:      label,
 			Port:      port,
@@ -158,6 +175,8 @@ func (m *Manager) Initialize(profile *config.Profile) error {
 			Target:    target,
 			Interval:  interval,
 			Tolerance: group.Tolerance,
+			Mode:      normalizedGroupType(group.Type, m.logger, label),
+			Lazy:      lazy,
 		}
 		m.endpoints = append(m.endpoints, Endpoint{
 			Region:  label,
@@ -188,6 +207,46 @@ func (m *Manager) Region(label string) (*Region, bool) {
 	defer m.mu.RUnlock()
 	region, ok := m.regions[label]
 	return region, ok
+}
+
+// MembersSnapshot returns a copy of the current member list.
+func (r *Region) MembersSnapshot() []string {
+	r.membersMu.RLock()
+	defer r.membersMu.RUnlock()
+	return append([]string(nil), r.Members...)
+}
+
+// MeasureRegion probes the node a region currently prefers and returns the round
+// trip. It is the on-demand counterpart to the periodic sweep, so a console can
+// answer "test this region now" without waiting for the next interval.
+func (m *Manager) MeasureRegion(ctx context.Context, name string) (time.Duration, error) {
+	label := strings.TrimSpace(name)
+	if strings.HasPrefix(label, regionGroupPrefix) {
+		if parsed, _, ok := parseRegionGroup(label); ok {
+			label = parsed
+		}
+	}
+
+	region, ok := m.Region(label)
+	if !ok {
+		return 0, fmt.Errorf("unknown region %q", name)
+	}
+
+	members := region.MembersSnapshot()
+	if len(members) == 0 {
+		return 0, fmt.Errorf("region %q has no members", name)
+	}
+
+	index := int(region.active.Load())
+	if index < 0 || index >= len(members) {
+		index = 0
+	}
+
+	latency, ok := m.measure(ctx, region, members[index])
+	if !ok {
+		return 0, fmt.Errorf("region %q: node %q is unreachable", name, members[index])
+	}
+	return latency, nil
 }
 
 // Regions lists every region sorted by name.
@@ -304,8 +363,10 @@ func (m *Manager) checkLoop(ctx context.Context, region *Region) {
 			return
 		case <-ticker.C:
 			// Lazy: an idle region costs nothing. A region with live traffic is
-			// polled so failover stays current.
-			if region.inFlight.Load() == 0 && region.lastCheck.Load() != 0 {
+			// polled so failover stays current. A group that sets lazy: false
+			// keeps polling even while idle, which is what a console that shows
+			// liveness for an unused exit needs.
+			if region.Lazy && region.inFlight.Load() == 0 && region.lastCheck.Load() != 0 {
 				m.logger.Debug("skipping idle region health check", "region", region.Name)
 				continue
 			}
@@ -340,11 +401,13 @@ func (m *Manager) sweep(ctx context.Context, region *Region) {
 
 	best := -1
 	var bestLatency time.Duration
+	healthy := make([]bool, len(results))
 	for index, item := range results {
 		if !item.ok {
 			m.registry.ReportFailure(item.name, time.Now().Add(failureCooldown).Unix())
 			continue
 		}
+		healthy[index] = true
 		m.registry.ReportSuccess(item.name)
 		if best == -1 || item.latency < bestLatency {
 			best = index
@@ -353,6 +416,43 @@ func (m *Manager) sweep(ctx context.Context, region *Region) {
 	}
 
 	if best >= 0 {
+		switch region.Mode {
+		case "fallback":
+			for index := range results {
+				if healthy[index] {
+					best = index
+					bestLatency = results[index].latency
+					break
+				}
+			}
+		case "select":
+			// Pinning is the selection: the sweep only moves off a pinned node
+			// when that node stopped answering.
+			current := int(region.active.Load())
+			if current < 0 || current >= len(results) || !healthy[current] {
+				for index := range results {
+					if healthy[index] {
+						best = index
+						bestLatency = results[index].latency
+						break
+					}
+				}
+			} else {
+				best = current
+				bestLatency = results[current].latency
+			}
+		default:
+			// url-test keeps the node it already prefers while that node stays
+			// within tolerance of the fastest one, so a marginally quicker
+			// alternative does not cause the region to flap between nodes.
+			current := int(region.active.Load())
+			if current >= 0 && current < len(results) && healthy[current] &&
+				region.Tolerance > 0 &&
+				results[current].latency <= bestLatency+time.Duration(region.Tolerance)*time.Millisecond {
+				best = current
+				bestLatency = results[current].latency
+			}
+		}
 		region.active.Store(int32(best))
 		m.logger.Debug("region health sweep", "region", region.Name, "active", results[best].name, "latency", bestLatency)
 	} else {
@@ -386,6 +486,15 @@ func (m *Manager) measure(ctx context.Context, region *Region, member string) (t
 	}
 	defer conn.Close()
 
+	host, _, _ := net.SplitHostPort(address)
+	if strings.HasPrefix(strings.ToLower(target), "https://") {
+		tlsConn := tls.Client(conn, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12})
+		if err := tlsConn.HandshakeContext(checkCtx); err != nil {
+			return 0, false
+		}
+		conn = tlsConn
+	}
+
 	deadline := time.Now().Add(8 * time.Second)
 	if ctxDeadline, hasDeadline := checkCtx.Deadline(); hasDeadline && ctxDeadline.Before(deadline) {
 		deadline = ctxDeadline
@@ -394,7 +503,6 @@ func (m *Manager) measure(ctx context.Context, region *Region, member string) (t
 
 	// A HEAD request keeps the response tiny while still proving the whole path.
 	// Host is set from the URL because the destination may be reached by name.
-	host, _, _ := net.SplitHostPort(address)
 	request := fmt.Sprintf("HEAD %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: nak/1.0\r\nConnection: close\r\n\r\n", pathFromURL(target), host)
 	if _, err := conn.Write([]byte(request)); err != nil {
 		return 0, false
@@ -461,6 +569,11 @@ func (m *Manager) acquireConn(ctx context.Context, region *Region, address strin
 		return nil, "", fmt.Errorf("region %q has no members", region.Name)
 	}
 	active := int(region.active.Load())
+	if region.Mode == "load-balance" {
+		// Every connection starts at the next member, so the region spreads load
+		// across nodes instead of always preferring one.
+		active = int(region.roundRobin.Add(1)-1) % len(members)
+	}
 
 	// Each attempt gets its own budget. Without one, a node that accepts a TCP
 	// connection but never completes the protocol handshake blocks the caller for
@@ -524,6 +637,7 @@ type Snapshot struct {
 	Region   string   `json:"region"`
 	Port     int      `json:"port"`
 	URL      string   `json:"url"`
+	Type     string   `json:"type"`
 	Nodes    int      `json:"nodes"`
 	Alive    bool     `json:"alive"`
 	Now      string   `json:"now,omitempty"`
@@ -564,6 +678,7 @@ func (m *Manager) Snapshots() []Snapshot {
 			Region:   region.Name,
 			Port:     region.Port,
 			URL:      fmt.Sprintf("socks5h://127.0.0.1:%d", region.Port),
+			Type:     region.Mode,
 			Nodes:    len(members),
 			Alive:    alive,
 			Now:      now,
@@ -572,6 +687,27 @@ func (m *Manager) Snapshots() []Snapshot {
 		})
 	}
 	return out
+}
+
+// normalizedGroupType maps a profile's group type to the selection algorithm the
+// region implements. A type this kernel cannot honour is reported and treated as
+// url-test rather than silently pretending to support it.
+func normalizedGroupType(raw string, logger interface {
+	Warn(msg string, args ...any)
+}, label string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "select":
+		return "select"
+	case "fallback":
+		return "fallback"
+	case "load-balance", "loadbalance":
+		return "load-balance"
+	case "", "url-test", "urltest":
+		return "url-test"
+	default:
+		logger.Warn("region group type is not implemented, treating it as url-test", "region", label, "type", raw)
+		return "url-test"
+	}
 }
 
 // parseRegionGroup splits "region-US-7901" into its label and port. A group name

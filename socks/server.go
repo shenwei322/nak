@@ -13,6 +13,7 @@ import (
 	"net"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/shenwei322/nak/region"
@@ -130,8 +131,11 @@ func (s *Server) handle(conn net.Conn) {
 		return
 	}
 
+	slot := s.manager.BeginConnection(s.endpoint.Region, node, address)
+	defer s.manager.FinishConnection(slot)
+
 	s.logger.Debug("forwarding", "region", s.endpoint.Region, "node", node, "destination", address)
-	relay(conn, upstream)
+	relayWithIdleTimeout(conn, upstream, s.idleTimeout, s.manager.Traffic())
 }
 
 const (
@@ -154,7 +158,19 @@ func (s *Server) handshake(conn net.Conn) (string, error) {
 		return "", err
 	}
 	// No authentication: the listener binds to loopback or a private interface,
-	// and the gateway is the only client.
+	// and the gateway is the only client. A client that did not offer NO AUTH
+	// must be refused rather than told it succeeded.
+	noAuthOffered := false
+	for _, method := range methods {
+		if method == 0x00 {
+			noAuthOffered = true
+			break
+		}
+	}
+	if !noAuthOffered {
+		_, _ = conn.Write([]byte{0x05, 0xFF})
+		return "", fmt.Errorf("socks client offered no supported auth method")
+	}
 	if _, err := conn.Write([]byte{0x05, 0x00}); err != nil {
 		return "", err
 	}
@@ -222,7 +238,7 @@ func writeReply(conn net.Conn, code byte) error {
 
 // relay copies in both directions until either side closes.
 func relay(client net.Conn, upstream net.Conn) {
-	relayWithIdleTimeout(client, upstream, 0)
+	relayWithIdleTimeout(client, upstream, 0, nil)
 }
 
 // relayWithIdleTimeout copies in both directions and closes the pair once it has
@@ -232,10 +248,10 @@ func relay(client net.Conn, upstream net.Conn) {
 // other stays silent. Without a bound, the read on the silent side never returns,
 // so io.Copy blocks forever and every such connection leaks a goroutine plus two
 // sockets until the process is restarted.
-func relayWithIdleTimeout(client net.Conn, upstream net.Conn, idle time.Duration) {
+func relayWithIdleTimeout(client net.Conn, upstream net.Conn, idle time.Duration, traffic *region.Traffic) {
 	var waitGroup sync.WaitGroup
 	waitGroup.Go(func() {
-		copyWithIdleTimeout(upstream, client, idle)
+		copyWithIdleTimeout(upstream, client, idle, trafficCounter(traffic, true))
 		// Half-close so the upstream sees EOF instead of waiting for a timeout.
 		if closer, ok := upstream.(interface{ CloseWrite() error }); ok {
 			_ = closer.CloseWrite()
@@ -244,7 +260,7 @@ func relayWithIdleTimeout(client net.Conn, upstream net.Conn, idle time.Duration
 		}
 	})
 	waitGroup.Go(func() {
-		copyWithIdleTimeout(client, upstream, idle)
+		copyWithIdleTimeout(client, upstream, idle, trafficCounter(traffic, false))
 		if closer, ok := client.(interface{ CloseWrite() error }); ok {
 			_ = closer.CloseWrite()
 		} else {
@@ -254,11 +270,25 @@ func relayWithIdleTimeout(client net.Conn, upstream net.Conn, idle time.Duration
 	waitGroup.Wait()
 }
 
+func trafficCounter(traffic *region.Traffic, up bool) *atomic.Int64 {
+	if traffic == nil {
+		return nil
+	}
+	if up {
+		return &traffic.Up
+	}
+	return &traffic.Down
+}
+
 // copyWithIdleTimeout forwards bytes until EOF or until idle passes with no
 // traffic in either direction.
-func copyWithIdleTimeout(destination net.Conn, source net.Conn, idle time.Duration) {
+func copyWithIdleTimeout(destination net.Conn, source net.Conn, idle time.Duration, counter *atomic.Int64) {
 	if idle <= 0 {
-		_, _ = io.Copy(destination, source)
+		if counter == nil {
+			_, _ = io.Copy(destination, source)
+			return
+		}
+		_, _ = io.Copy(&countingWriter{writer: destination, counter: counter}, source)
 		return
 	}
 
@@ -274,9 +304,25 @@ func copyWithIdleTimeout(destination net.Conn, source net.Conn, idle time.Durati
 			if _, writeErr := destination.Write(buffer[:read]); writeErr != nil {
 				return
 			}
+			if counter != nil {
+				counter.Add(int64(read))
+			}
 		}
 		if readErr != nil {
 			return
 		}
 	}
+}
+
+type countingWriter struct {
+	writer  io.Writer
+	counter *atomic.Int64
+}
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	written, err := c.writer.Write(p)
+	if written > 0 {
+		c.counter.Add(int64(written))
+	}
+	return written, err
 }
