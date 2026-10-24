@@ -14,12 +14,19 @@
    指向 unit 可写路径），并补一条 e2e 断言「POST /nodes 后重启，节点仍在」。
    背景：8-部署运维/构建部署 · 已知问题。
 
-2. **`/configs.listeners` 的 JSON 键名大小写**（P3）
+2. ~~**`/configs.listeners` 的 JSON 键首字母大小写**（P3）~~ —— **永久保留，不是待办**。
+`Endpoint` 结构体没有 json tag，所以键是 `Region`/`Port`/`Address`，与 `/proxies` 的小写不一致。
+**这个不一致本身就是契约**：new-api 已按大写解析。改名不会让代码更整齐，只会让网关读不到端口，
+而端口是这个内核对外唯一的接口。同类的不一致在没有下游依赖时仍按「与 `/proxies` 对齐」处理；
+这一条有下游依赖，所以锁死。改它必须同时改 `contract_check.py`、`new-api对接契约.md` 和 new-api 本身。
+原描述保留如下：
    `Endpoint` 结构体导出字段（`Region`/`Port`/`Address`）没有 json tag，响应键为
    首字母大写，与 `/proxies` 的小写风格不一致。new-api 已按现状解析，改动属于
    契约变更，须连 `contract_check.py` 一起改（见 3-API规范/new-api对接契约）。
 
-3. **在部署机上复测 ADR-009 的 RSS**（P1）
+3. ~~**内存明细对齐 ADR-009 与 RSS**（P1）~~ —— **已重采**（`8fce899`）。
+二进制 9.21 / 12.53 MB；本机 WorkingSet 空闲 11.9 / 12.8 MB，一千条连接后 14.4 / 15.2 MB，
+goroutine 12 → 12。数字已写进内存足迹与 README。原描述保留如下：
    体积已定稿：linux/amd64 交叉编译产物实测默认 9.20 MB、`-tags full` 12.13 MB。
    RSS 已在本机 WSL2 Linux 6.18 复采（基线 8.14 / 默认 8.99 / full 9.48 MB 空闲），
    但部署机口径（1.6 GB 主机、真实上游流量）仍未重采。合入部署前按
