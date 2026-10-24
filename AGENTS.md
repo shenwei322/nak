@@ -87,6 +87,10 @@ go build -tags full -o nak-full.exe . && python quota_check.py
 go build -tags full -o nak-full.exe . && python subscription_check.py
 #   subscription_check.py 用一个本地 HTTP 服务器喂 profile：full 必须替换并留 .bak，lite 必须不动
 
+python scripts/throughput_check.py
+#   throughput_check.py 同机对比直连与经内核的 32 MB 上送：耗时不得超过直连的 3 倍。
+#   只测 loopback + DIRECT 的转发开销，不代表带上游节点的端到端速度
+
 python scripts/stress_check.py nak-test.exe && python scripts/stress_check.py nak-full.exe
 #   stress_check.py 默认四轮共 160 连接；带参数可打稳态（如 10 100 = 一千条）。
 #   断言：最后三轮的每轮增量都超阈值才算泄漏（收敛的堆不是泄漏）、goroutine 不增长、不超 MemoryMax

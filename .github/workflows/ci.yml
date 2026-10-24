@@ -89,6 +89,9 @@ jobs:
           python3 subscription_check.py
           python3 rules_check.py
 
+      - name: throughput
+        run: python3 scripts/throughput_check.py
+
       - name: memory
         run: |
           python3 scripts/stress_check.py nak-test.exe 4 40
