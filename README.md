@@ -17,13 +17,13 @@
 
 ## 简体中文
 
-### 它是什么
+### 🎯 它是什么
 
 「轻量」在这里是设计，不是形容词。内核只做 AI API 网关真正需要的事——把一条 TCP 连到已知主机——其余一概拒绝。内存数字正来自这份拒绝。
 
 它之所以存在，是因为通用代理内核 mihomo 要 94.6 MB 才能跑在一台 1.6 GB 的主机上，而那台主机还同时跑着 Postgres、Redis、网关和 nginx。nak 只做网关需要的事，常驻 19.6 MB。
 
-### 实测足迹
+### 📊 实测足迹
 
 两个内核在同一台主机（1.6 GB，上海）上测量，该主机同时运行 Postgres、Redis、网关与 nginx。数字取自 `/proc/<pid>/status`，不是文档。
 
@@ -49,11 +49,11 @@
 
 任何加宽 scope 的功能，都该拿这组数字衡量，因为数字本身就是目的。
 
-### 明确不做的事
+### 🚫 明确不做的事
 
 TUN、DNS 拦截、UDP 中继、规则引擎、geo 数据库、进程匹配，全部不存在。这份省略正是内存差距的全部原因，不是疏漏。部署需要其中任何一项，用 mihomo。
 
-### 目录
+### 📁 目录
 
 | 路径 | 职责 |
 | --- | --- |
@@ -66,13 +66,13 @@ TUN、DNS 拦截、UDP 中继、规则引擎、geo 数据库、进程匹配，�
 | `control/` | 网关与控制台使用的 HTTP 端点 |
 | `testdata/` | 测试与端到端脚本使用的离线样本 |
 
-### Region 契约
+### 📐 Region 契约
 
 名为 `region-<LABEL>-<PORT>` 的组构成一个 region，标签是 `LABEL`，监听绑定 `<PORT>`。listener 自己声明的端口永远赢，组名不可能悄悄搬走一个监听。
 
 网关从控制端点读回端口，而不是解析名字，这样两侧不会漂移。
 
-### 控制端点
+### 🔌 控制端点
 
 只读，可安全暴露给监控方：
 
@@ -102,7 +102,7 @@ TUN、DNS 拦截、UDP 中继、规则引擎、geo 数据库、进程匹配，�
 
 两条不变量由代码强制，而不只是写在文档里：region 不得失去全部可拨号成员；钉节点表达的是偏好——节点失效时故障转移照样离开它，所以钉住的死节点只会让 region 降级，不会让它死掉。
 
-### 运行
+### 🔧 运行
 
 两种模式，靠是否指定 profile 区分：
 
@@ -116,7 +116,7 @@ nak -version             # 打印版本
 
 菜单编辑走解析后的 YAML 树，不走本内核的配置结构体，因为订阅 profile 里带着内核根本不读的 rules、DNS 和密钥——用残缺结构体回写会把它们删掉。每次保存都在 profile 旁写一份 `.bak`；改监听端口时同步改组名，让名字与绑定端口无法互相矛盾。
 
-### 构建与测试
+### 🧪 构建与测试
 
 ```sh
 ./build.sh                                   # 本机平台，产物进 ./bin
@@ -134,7 +134,7 @@ python contract_check.py   # 校验 new-api 解析的 /proxies 载荷
 
 顶部的徽章是仓库内的 SVG（`.github/badges/`），由 `scripts/gen-badges.py` 生成。数字变了要重跑它，否则徽章会和正文对不上。
 
-### 部署
+### 🚀 部署
 
 ```sh
 sudo ./install.sh          # 安装到 /opt/nak，启用 nak.service
@@ -142,7 +142,7 @@ sudo ./install.sh          # 安装到 /opt/nak，启用 nak.service
 
 回滚：`systemctl disable --now nak && systemctl enable --now mihomo`。
 
-### 文档
+### 📚 文档
 
 设计与决策记录在 [`docs/nak-dev-docs/`](docs/nak-dev-docs/)。内存口径、region 契约、鉴权策略、override 语义、控制端点形状都由对应的 ADR 承载；`8-部署运维/TODO.md` 是待办的唯一事实源。
 
@@ -150,13 +150,13 @@ sudo ./install.sh          # 安装到 /opt/nak，启用 nak.service
 
 ## English
 
-### What it is
+### 🎯 What it is
 
 "Lightweight" is the design here, not modesty. The kernel handles only what an AI API gateway needs — one TCP connection to a known host — and refuses everything else. The footprint comes from that refusal.
 
 It exists because a general-purpose proxy kernel (mihomo) needed 94.6 MB to run on a 1.6 GB host that also runs Postgres, Redis, a gateway, and nginx. `nak` does only what the gateway needs, and idles at 19.6 MB.
 
-### Measured footprint
+### 📊 Measured footprint
 
 Both kernels were measured on the same host (1.6 GB, Shanghai), which also runs Postgres, Redis, the gateway, and nginx. Figures come from `/proc/<pid>/status`, not from documentation.
 
@@ -182,11 +182,11 @@ Under sustained load the resident set stays bounded: four rounds of 40 connectio
 
 Adding a feature that widens the scope should be weighed against these numbers, because the numbers are the point.
 
-### What it deliberately does not do
+### 🚫 What it deliberately does not do
 
 TUN, DNS interception, UDP relay, a rule engine, a geo database, and process matching are all absent. That omission is the entire reason for the memory difference, not an oversight. If a deployment needs any of them, use mihomo.
 
-### Layout
+### 📁 Layout
 
 | Path | Role |
 | --- | --- |
@@ -199,13 +199,13 @@ TUN, DNS interception, UDP relay, a rule engine, a geo database, and process mat
 | `control/` | HTTP endpoints the gateway and the console use |
 | `testdata/` | Offline fixtures used by tests and the end-to-end scripts |
 
-### Region contract
+### 📐 Region contract
 
 A group named `region-<LABEL>-<PORT>` becomes a region whose label is `LABEL` and whose listener binds `<PORT>`. The listener's own declared port always wins, so a group name can never silently move a listener.
 
 The gateway reads the port back from the control endpoint rather than parsing the name, which keeps the two sides from drifting.
 
-### Control endpoints
+### 🔌 Control endpoints
 
 Read-only, safe to expose to a monitoring caller:
 
@@ -235,7 +235,7 @@ Operator edits persist to `override-path` (default `<profile>.override.yaml`) an
 
 Two invariants are enforced rather than merely documented: a region cannot be left with no dialable members, and pinning a node expresses preference — failover still moves off it if it stops working, so a pinned dead node degrades a region instead of killing it.
 
-### Running
+### 🔧 Running
 
 Two modes, separated by whether a profile is named:
 
@@ -249,7 +249,7 @@ The split is deliberate. systemd always passes `-f`, so a stray `nak` typed by h
 
 Menu edits go through the parsed YAML tree, not through this kernel's own config struct, because a subscription profile carries rules, DNS, and keys the kernel never reads — round-tripping a partial struct would delete them. Every save writes a `.bak` beside the profile, and changing a listener port also renames its region group so the name and the bind port cannot disagree.
 
-### Building and testing
+### 🧪 Building and testing
 
 ```sh
 ./build.sh                                   # host platform, into ./bin
@@ -267,7 +267,7 @@ python contract_check.py   # verifies the /proxies payload new-api parses
 
 The badges at the top are SVGs committed under `.github/badges/` and generated by `scripts/gen-badges.py`. Re-run it when a number moves, or the badge will contradict the text below.
 
-### Deploying
+### 🚀 Deploying
 
 ```sh
 sudo ./install.sh          # installs to /opt/nak, enables nak.service
@@ -275,6 +275,6 @@ sudo ./install.sh          # installs to /opt/nak, enables nak.service
 
 Rollback: `systemctl disable --now nak && systemctl enable --now mihomo`.
 
-### Docs
+### 📚 Docs
 
 The design and decision record lives in [`docs/nak-dev-docs/`](docs/nak-dev-docs/). Memory methodology, the region contract, the auth policy, override semantics, and the endpoint shapes each have an ADR; `8-部署运维/TODO.md` is the single source of truth for open work.
