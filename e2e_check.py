@@ -199,6 +199,15 @@ def main():
         print(f"missing {KERNEL}", file=sys.stderr)
         return 1
 
+    # The kernel replays <profile>.override.yaml at startup. admin_e2e.py leaves
+    # one behind because removing a node is part of what it proves, and replaying
+    # it here would drop a member this profile declares, so the two scripts would
+    # only pass in one order. Start from the profile alone.
+    override = PROFILE.with_name(PROFILE.name + ".override.yaml")
+    if override.exists():
+        override.unlink()
+        print(f"harness: removed stale {override.name}")
+
     target = socketserver.ThreadingTCPServer(("127.0.0.1", TARGET_PORT), ThreadedHTTP)
     target.daemon_threads = True
     threading.Thread(target=target.serve_forever, daemon=True).start()
