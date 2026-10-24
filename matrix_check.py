@@ -31,6 +31,7 @@ PROXY = os.path.join(REPO, "proxy", "proxy.go")
 ALIASES = {
     "socks": "socks5",
     "shadowsocks": "ss",
+    "hy2": "hysteria2",
 }
 
 
@@ -73,12 +74,14 @@ def matrix_rows():
             continue
 
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        if len(cells) < 8 or cells[0] in ("协议", "---") or set(cells[0]) <= {"-"}:
+        if len(cells) < 9 or cells[0] in ("协议", "---") or set(cells[0]) <= {"-"}:
             continue
 
         protocol, lite, full = cells[0], cells[1], cells[2]
-        code_type = cells[-1].strip("`")
-        rows.append({"protocol": protocol, "lite": lite, "full": full, "type": code_type})
+        code_type = cells[-2].strip("`")
+        verification = cells[-1]
+        rows.append({"protocol": protocol, "lite": lite, "full": full,
+                     "type": code_type, "verified": verification})
     return rows
 
 
@@ -138,6 +141,23 @@ def main():
             failures.append(
                 f"{row['protocol']}: the table claims support for type {row['type']!r}, "
                 "but proxy.Build does not register it"
+            )
+
+    # A supported protocol has to say how it was verified. "Supported but never
+    # exercised" is the state that produced this column: Trojan and VMess were marked ✓
+    # with no successful handshake behind them, and TUIC had no test file at all.
+    for row in rows:
+        if row["full"] != "✓" and row["lite"] != "✓":
+            continue
+        if row["verified"] not in ("真对端", "自建制", "单元", "无"):
+            failures.append(
+                f"{row['protocol']}: verification column reads {row['verified']!r}, which is not "
+                "one of 真对端 / 自建制 / 单元 / 无"
+            )
+        if row["verified"] == "无":
+            failures.append(
+                f"{row['protocol']}: marked supported but has no test at all; either add one or "
+                "stop claiming the capability"
             )
 
     for code_type in sorted(types - canonical(claimed)):

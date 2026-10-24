@@ -142,6 +142,8 @@ func buildOne(entry config.ProxyEntry) (Dialer, error) {
 		return newShadowsocksDialer(entry)
 	case "ssh":
 		return newSSHDialer(entry)
+	case "hysteria2", "hy2":
+		return newHysteria2Dialer(entry)
 	default:
 		return nil, fmt.Errorf("%w: %s", ErrUnsupported, entry.Type)
 	}

@@ -150,7 +150,7 @@ Each of these was a real way the menu could mislead or break a deployment:
 
 ### 内存纪律（本仓库的第一公约）
 
-数字是验收标准：二进制 9.21 MB（默认构建；`-tags full` 为 12.53 MB）、空闲 RSS 19.6 MB、40 并发中继 29.7 MB（对照 mihomo 59.1/94.6，同机 `/proc/<pid>/status` 口径）。systemd 的 `GOMEMLIMIT=48MiB`、`MemoryHigh=64M`、`MemoryMax=128M` 依据这组数字设定。**任何新功能/新依赖合入前同法重测**（`scripts/measure-local.py` / `measure-live.sh`），README 与 docs/nak-dev-docs/2-架构设计/内存足迹 的表同步更新。
+数字是验收标准：二进制 9.16 MB（默认构建；`-tags full` 为 14.39 MB）、空闲 RSS 19.6 MB、40 并发中继 29.7 MB（对照 mihomo 59.1/94.6，同机 `/proc/<pid>/status` 口径）。systemd 的 `GOMEMLIMIT=48MiB`、`MemoryHigh=64M`、`MemoryMax=128M` 依据这组数字设定。**任何新功能/新依赖合入前同法重测**（`scripts/measure-local.py` / `measure-live.sh`），README 与 docs/nak-dev-docs/2-架构设计/内存足迹 的表同步更新。
 
 ### Region 契约（ADR-002）
 
@@ -197,6 +197,7 @@ Each of these was a real way the menu could mislead or break a deployment:
 - **`/configs.listeners` 的大写 JSON 键是契约，不是疏漏**：`Endpoint` 结构体没有 tag，键是
   `Region`/`Port`/`Address`，与 `/proxies` 的小写不一致。new-api 已按大写解析，改名等于让网关读不到端口。
   改它要连 `contract_check.py`、`new-api对接契约.md` 与 new-api 一起改
+- **两个 quic-go 同时在依赖树里**：TUIC 用官方的 `quic-go/quic-go`，hysteria2 用 `apernet/quic-go`（fork，只有这个 fork 才有 hysteria 需要的拥塞控制接口）。两者不冲突，但链进 full 构建后体积多出约 2 MB，是单笔最大的依赖成本。lite 完全不链接它们。
 - **README.md 是对外门面**：改动行为后核对 README 的数字表与 Layout 表是否仍然属实
 
 ---
@@ -219,7 +220,7 @@ Each of these was a real way the menu could mislead or break a deployment:
 - e2e 脚本：`.github/workflows/ci.yml` 在 ubuntu-latest 上跑 §2 的全部检查，外加 lite ≤9.5MB /
   full ≤40MB 的体积预算与一千条连接的内存上限。Windows 本地跑法不变；脚本里的二进制名带 `.exe`
   后缀在 Linux 上照用，别「顺手」改成不带后缀
-- 直接依赖 6 个（go.mod）：uuid、websocket、sing、sing-vmess、quic-go、yaml.v3 + testify（测试）。加依赖先过内存纪律
+- 直接依赖 7 个（go.mod）：uuid、websocket、sing、sing-vmess、quic-go、yaml.v3、apernet/hysteria + testify（测试）。加依赖先过内存纪律
 
 ---
 

@@ -16,8 +16,10 @@ func TestBuildSkipsUnsupportedNodeTypesKeepsRest(t *testing.T) {
 	profile := &config.Profile{
 		Proxies: []config.ProxyEntry{
 			{Name: "socks-a", Type: "socks5", Server: "203.0.113.1", Port: 1080},
-			// hysteria2 is a transport this kernel does not implement.
-			{Name: "hysteria-a", Type: "hysteria2", Server: "203.0.113.2", Port: 443},
+			// wireguard is a transport this kernel does not implement. hysteria2 used to
+			// stand here and no longer can, which is the point of a test like this: it
+			// fails the moment the gap it describes closes.
+			{Name: "wireguard-a", Type: "wireguard", Server: "203.0.113.2", Port: 51820},
 			{Name: "vless-a", Type: "vless", Server: "203.0.113.3", Port: 443, UUID: "11111111-2222-3333-4444-555555555555"},
 			{Name: "unknown", Type: "made-up", Server: "203.0.113.4", Port: 443},
 		},
