@@ -49,13 +49,18 @@ type Profile struct {
 // declared; an unknown type is reported at load time rather than silently
 // producing a node that fails on first use.
 type ProxyEntry struct {
-	Name              string `yaml:"name"`
-	Type              string `yaml:"type"`
-	Server            string `yaml:"server"`
-	Port              int    `yaml:"port"`
-	UUID              string `yaml:"uuid"`
-	Flow              string `yaml:"flow"`
-	Password          string `yaml:"password"`
+	Name     string `yaml:"name"`
+	Type     string `yaml:"type"`
+	Server   string `yaml:"server"`
+	Port     int    `yaml:"port"`
+	UUID     string `yaml:"uuid"`
+	Flow     string `yaml:"flow"`
+	Password string `yaml:"password"`
+	// Username and PrivateKey serve the ssh protocol. Password alone is not enough:
+	// most ssh deployments authenticate by key, and a node that silently cannot
+	// authenticate looks like a dead server.
+	Username          string `yaml:"username"`
+	PrivateKey        string `yaml:"private-key"`
 	AlterID           int    `yaml:"alterId"`
 	Cipher            string `yaml:"cipher"`
 	Network           string `yaml:"network"`
