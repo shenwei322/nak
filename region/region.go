@@ -209,6 +209,24 @@ func (m *Manager) Region(label string) (*Region, bool) {
 	return region, ok
 }
 
+// RegionByTarget resolves a rule target, which a profile may write either as the
+// short label the manager stores ("JP") or as the full group name it reports
+// ("region-JP-7902"). Both spellings appear in hand-written and exported rules,
+// and refusing one of them would turn a working profile into a routing failure
+// with no explanation.
+func (m *Manager) RegionByTarget(target string) (*Region, bool) {
+	if region, ok := m.Region(target); ok {
+		return region, true
+	}
+	trimmed := strings.TrimSpace(target)
+	if strings.HasPrefix(trimmed, regionGroupPrefix) {
+		if label, _, ok := parseRegionGroup(trimmed); ok {
+			return m.Region(label)
+		}
+	}
+	return nil, false
+}
+
 // MembersSnapshot returns a copy of the current member list.
 func (r *Region) MembersSnapshot() []string {
 	r.membersMu.RLock()

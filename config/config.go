@@ -1,7 +1,9 @@
 // Package config reads the subset of a Clash-compatible profile this kernel
-// needs. It intentionally ignores rules, DNS, and TUN: those belong to a
-// general-purpose kernel, and parsing them here would suggest support that does
-// not exist.
+// needs. DNS and TUN are still ignored: they belong to a general-purpose kernel,
+// and parsing them here would suggest support that does not exist. Rules are
+// parsed because the full build applies them (ADR-010); the lite build reads them
+// so one subscription serves both distributions, then says once that it skipped
+// them.
 package config
 
 import (
@@ -34,6 +36,8 @@ type Profile struct {
 	Mode                    string       `yaml:"mode"`
 	TCPConcurrent           bool         `yaml:"tcp-concurrent"`
 	GlobalClientFingerprint string       `yaml:"global-client-fingerprint"`
+	// Rules are Clash rule lines, kept in file order because the first match wins.
+	Rules []string `yaml:"rules"`
 }
 
 // ProxyEntry is one outbound node. Only the fields this kernel can dial are

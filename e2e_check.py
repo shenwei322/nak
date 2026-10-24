@@ -86,6 +86,13 @@ class Socks5Handler(socketserver.BaseRequestHandler):
 
             port = int.from_bytes(self._read(conn, 2), "big")
 
+            # Recorded so rules_check.py can assert which upstream a connection
+            # actually landed on. Cheap enough to keep in the shared handler.
+            self.server.hits = getattr(self.server, "hits", 0) + 1
+            targets = getattr(self.server, "targets", None)
+            if targets is not None:
+                targets.append((host, port))
+
             upstream = socket.create_connection((host, port), timeout=10)
             conn.sendall(b"\x05\x00\x00\x01\x00\x00\x00\x00\x00\x00")
 

@@ -15,5 +15,9 @@ sub.yaml
 e2e-out.txt
 e2e-err.txt
 
+# Python bytecode from the e2e scripts importing each other
+__pycache__/
+*.pyc
+
 # Operator edits written next to a profile at runtime
 *.override.yaml

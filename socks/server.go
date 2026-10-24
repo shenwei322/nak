@@ -31,11 +31,19 @@ type Server struct {
 	// it, a peer that vanishes while the other stays silent leaks a goroutine and
 	// two sockets.
 	idleTimeout time.Duration
+	// router is nil in the lite build and in every test that does not install one,
+	// so the relay's default path stays a single nil check.
+	router Router
 
 	mu        sync.Mutex
 	listeners []net.Listener
 	closed    bool
 }
+
+// SetRouter installs the rule router. It must be called before Serve: the relay
+// reads the field without a lock, on the assumption that routing is fixed for the
+// life of the listener, which is what a profile reload does not change today.
+func (s *Server) SetRouter(router Router) { s.router = router }
 
 // NewServer returns a server bound to one endpoint.
 func NewServer(endpoint region.Endpoint, manager *region.Manager, logger interface {
@@ -110,8 +118,15 @@ func (s *Server) handle(conn net.Conn) {
 	}
 	_ = conn.SetDeadline(time.Time{})
 
-	region, ok := s.manager.Region(s.endpoint.Region)
+	label, direct := s.routeFor(address)
+	if direct {
+		s.forwardDirect(conn, address)
+		return
+	}
+
+	region, ok := s.manager.RegionByTarget(label)
 	if !ok {
+		s.logger.Warn("rule routed to an unknown region", "target", label, "destination", address)
 		_ = writeReply(conn, replyGeneralFailure)
 		return
 	}
@@ -120,7 +135,7 @@ func (s *Server) handle(conn net.Conn) {
 	upstream, node, err := s.manager.Acquire(connectCtx, region, address)
 	cancel()
 	if err != nil {
-		s.logger.Warn("region could not reach destination", "region", s.endpoint.Region, "destination", address, "error", err)
+		s.logger.Warn("region could not reach destination", "region", region.Name, "destination", address, "error", err)
 		_ = writeReply(conn, replyHostUnreachable)
 		return
 	}
@@ -131,10 +146,57 @@ func (s *Server) handle(conn net.Conn) {
 		return
 	}
 
-	slot := s.manager.BeginConnection(s.endpoint.Region, node, address)
+	slot := s.manager.BeginConnection(region.Name, node, address)
 	defer s.manager.FinishConnection(slot)
 
-	s.logger.Debug("forwarding", "region", s.endpoint.Region, "node", node, "destination", address)
+	s.logger.Debug("forwarding", "region", region.Name, "node", node, "destination", address)
+	relayWithIdleTimeout(conn, upstream, s.idleTimeout, s.manager.Traffic())
+}
+
+// routeFor resolves the region for a destination. It sits outside handle so the
+// decision is testable without a manager and a live listener, which is the only
+// part of rule routing that is not already covered in proxy.
+func (s *Server) routeFor(address string) (string, bool) {
+	if s.router == nil {
+		return s.endpoint.Region, false
+	}
+	switch routed, direct := s.router.Route(address); {
+	case direct:
+		return s.endpoint.Region, true
+	case routed != "":
+		return routed, false
+	default:
+		return s.endpoint.Region, false
+	}
+}
+
+// directNode names the DIRECT target in connection listings, matching the rule
+// spelling so an operator reading /connections sees the rule that fired.
+const directNode = "DIRECT"
+
+// forwardDirect dials the destination from this host. Only the full build can
+// reach it, and only through a rule whose target is DIRECT: the lite build has no
+// router, so a listener can never forward without a region.
+func (s *Server) forwardDirect(conn net.Conn, address string) {
+	connectCtx, cancel := context.WithTimeout(context.Background(), connectTimeout)
+	defer cancel()
+
+	upstream, err := (&net.Dialer{}).DialContext(connectCtx, "tcp", address)
+	if err != nil {
+		s.logger.Warn("direct dial failed", "destination", address, "error", err)
+		_ = writeReply(conn, replyHostUnreachable)
+		return
+	}
+	defer upstream.Close()
+
+	if err := writeReply(conn, replySucceeded); err != nil {
+		return
+	}
+
+	slot := s.manager.BeginConnection(s.endpoint.Region, directNode, address)
+	defer s.manager.FinishConnection(slot)
+
+	s.logger.Debug("forwarding direct", "destination", address)
 	relayWithIdleTimeout(conn, upstream, s.idleTimeout, s.manager.Traffic())
 }
 

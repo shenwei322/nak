@@ -98,6 +98,11 @@ func run(configPath string) error {
 		return err
 	}
 
+	router, err := buildRouter(profile, logger)
+	if err != nil {
+		return err
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -108,6 +113,9 @@ func run(configPath string) error {
 	var listeners []*socks.Server
 	for _, endpoint := range regions.Endpoints() {
 		server := socks.NewServer(endpoint, regions, logger, settings.IdleTimeout)
+		if router != nil {
+			server.SetRouter(router)
+		}
 		listener, err := net.Listen("tcp", endpoint.Address)
 		if err != nil {
 			return fmt.Errorf("listen %s: %w", endpoint.Address, err)
