@@ -10,6 +10,8 @@ import (
 	vmess "github.com/metacubex/sing-vmess"
 	M "github.com/metacubex/sing/common/metadata"
 
+	uuidlib "github.com/gofrs/uuid/v5"
+
 	"github.com/shenwei322/nak/config"
 )
 
@@ -31,6 +33,11 @@ func newVMessDialer(entry config.ProxyEntry) (Dialer, error) {
 	}
 	if entry.UUID == "" {
 		return nil, fmt.Errorf("vmess node needs a uuid")
+	}
+	// sing-vmess accepts a malformed uuid and fails at handshake time, so the
+	// format is checked here where the error still names the node.
+	if _, err := uuidlib.FromString(strings.TrimSpace(entry.UUID)); err != nil {
+		return nil, fmt.Errorf("vmess uuid: %w", err)
 	}
 
 	security := strings.TrimSpace(entry.Security)
