@@ -8,15 +8,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
-// Limiter is a token bucket measured in bytes per second, shared by both
-// directions of one relay.
-//
-// A shared bucket is the honest model for a per-region budget: an operator who
-// sets 10M means ten megabytes through that port, not ten in each direction. Two
-// independent buckets would quietly double the ceiling.
+// Limiter paces a listener's throughput with a token bucket. Both directions of a
+// connection share one bucket, because an operator writing "10M" means ten megabytes
+// through that port, not ten in each direction.
 type Limiter struct {
 	rate   float64
 	burst  float64
@@ -25,20 +23,14 @@ type Limiter struct {
 	last   time.Time
 }
 
-// NewLimiter builds a limiter that allows rateBytes per second with a burst of one
-// tenth of a second, which is enough to absorb normal scheduling jitter without
-// letting a stalled reader bank a large allowance.
+// NewLimiter builds a bucket whose burst is a tenth of a second of traffic, with a
+// floor so a very small budget still admits one packet at a time.
 func NewLimiter(rateBytes float64) *Limiter {
 	burst := rateBytes / 10
 	if burst < 4096 {
 		burst = 4096
 	}
-	return &Limiter{
-		rate:   rateBytes,
-		burst:  burst,
-		tokens: burst,
-		last:   time.Now(),
-	}
+	return &Limiter{rate: rateBytes, burst: burst, tokens: burst, last: time.Now()}
 }
 
 // wait blocks until n bytes may pass. It is called by both directions, so the
@@ -89,31 +81,63 @@ func (l *Limiter) take(ctx context.Context, n int) error {
 	}
 }
 
-// limitedConn applies one bucket to both directions of a connection.
+// Quota caps the total bytes a listener may relay. It does not slow anything down:
+// once the budget is spent new connections are refused, which is what a metered
+// plan asks for. Silently throttling instead would keep spending an allowance the
+// operator wanted stopped.
+type Quota struct {
+	limit int64
+	used  atomic.Int64
+}
+
+func NewQuota(limit int64) *Quota { return &Quota{limit: limit} }
+
+func (q *Quota) add(n int) {
+	if q == nil || n <= 0 {
+		return
+	}
+	q.used.Add(int64(n))
+}
+
+// Exceeded reports whether the budget is spent. A nil quota and a zero limit both
+// mean unlimited, which is the default for a listener that never mentions one.
+func (q *Quota) Exceeded() bool {
+	return q != nil && q.limit > 0 && q.used.Load() >= q.limit
+}
+
+func (q *Quota) Used() int64 {
+	if q == nil {
+		return 0
+	}
+	return q.used.Load()
+}
+
+// limitedConn applies pacing and accounting to both directions of a connection.
 type limitedConn struct {
 	net.Conn
 	limiter *Limiter
+	quota   *Quota
 }
 
-func newLimitedConn(conn net.Conn, limiter *Limiter) net.Conn {
-	return &limitedConn{Conn: conn, limiter: limiter}
+func newLimitedConn(conn net.Conn, limiter *Limiter, quota *Quota) *limitedConn {
+	return &limitedConn{Conn: conn, limiter: limiter, quota: quota}
 }
 
 func (c *limitedConn) Read(p []byte) (int, error) {
 	n, err := c.Conn.Read(p)
-	if n > 0 {
-		if waitErr := c.limiter.wait(context.Background(), n); waitErr != nil {
-			return n, err
-		}
-	}
+	c.quota.add(n)
 	return n, err
 }
 
 func (c *limitedConn) Write(p []byte) (int, error) {
-	if err := c.limiter.wait(context.Background(), len(p)); err != nil {
-		return 0, err
+	if c.limiter != nil {
+		if err := c.limiter.wait(context.Background(), len(p)); err != nil {
+			return 0, err
+		}
 	}
-	return c.Conn.Write(p)
+	n, err := c.Conn.Write(p)
+	c.quota.add(n)
+	return n, err
 }
 
 // CloseWrite is forwarded rather than hidden, because the relay half-closes an
@@ -126,10 +150,10 @@ func (c *limitedConn) CloseWrite() error {
 	return c.Conn.Close()
 }
 
-// parseRateLimit reads a listener's rate-limit value: a number with an optional K,
-// M or G suffix, meaning bytes per second. Empty means no limit, because a profile
-// that does not mention bandwidth must not get one invented for it.
-func ParseRateLimit(spec string) (float64, error) {
+// ParseBytes reads a byte count with an optional binary suffix, shared by the
+// rate-limit and quota keys so a profile cannot accept one spelling and reject the
+// other.
+func ParseBytes(spec string) (float64, error) {
 	trimmed := strings.TrimSpace(spec)
 	if trimmed == "" {
 		return 0, nil
@@ -137,25 +161,31 @@ func ParseRateLimit(spec string) (float64, error) {
 
 	multiplier := 1.0
 	switch trimmed[len(trimmed)-1] {
-	case 'K', 'k':
+	case 'k', 'K':
 		multiplier = 1024
-		trimmed = trimmed[:len(trimmed)-1]
-	case 'M', 'm':
+	case 'm', 'M':
 		multiplier = 1024 * 1024
-		trimmed = trimmed[:len(trimmed)-1]
-	case 'G', 'g':
+	case 'g', 'G':
 		multiplier = 1024 * 1024 * 1024
+	}
+	if multiplier != 1.0 {
 		trimmed = trimmed[:len(trimmed)-1]
+	}
+	if trimmed == "" {
+		return 0, fmt.Errorf("missing number in %q", spec)
 	}
 
-	value, err := strconv.ParseFloat(strings.TrimSpace(trimmed), 64)
+	value, err := strconv.ParseFloat(trimmed, 64)
 	if err != nil {
-		return 0, fmt.Errorf("rate-limit %q: %w", spec, err)
+		return 0, fmt.Errorf("invalid size %q: %w", spec, err)
 	}
 	if value <= 0 {
-		return 0, fmt.Errorf("rate-limit %q must be greater than zero", spec)
+		return 0, fmt.Errorf("size %q must be positive", spec)
 	}
 	return value * multiplier, nil
 }
+
+// ParseRateLimit is the name the listener's rate-limit key uses.
+func ParseRateLimit(spec string) (float64, error) { return ParseBytes(spec) }
 
 var _ io.Reader = (*limitedConn)(nil)

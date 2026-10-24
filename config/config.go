@@ -261,6 +261,9 @@ type Listener struct {
 	// not a Clash key: the upstream profiles do not carry a per-listener budget,
 	// and inventing a default would throttle traffic nobody asked to throttle.
 	RateLimit string `yaml:"rate-limit"`
+	// Quota is the total bytes this listener may relay before it stops accepting
+	// connections. Also nak's own key; Clash profiles have no per-listener accounting.
+	Quota string `yaml:"quota"`
 }
 
 // Settings holds the process-level options the kernel honors.

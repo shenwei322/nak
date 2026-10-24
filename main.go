@@ -126,6 +126,18 @@ func run(configPath string) error {
 		rateLimits[entry.Port] = rate
 	}
 
+	quotas := map[int]int64{}
+	for _, entry := range profile.Listeners {
+		if entry.Quota == "" {
+			continue
+		}
+		total, parseErr := socks.ParseBytes(entry.Quota)
+		if parseErr != nil {
+			return fmt.Errorf("listener %q quota: %w", entry.Name, parseErr)
+		}
+		quotas[entry.Port] = int64(total)
+	}
+
 	var listeners []*socks.Server
 	for _, endpoint := range regions.Endpoints() {
 		server := socks.NewServer(endpoint, regions, logger, settings.IdleTimeout)
@@ -135,6 +147,10 @@ func run(configPath string) error {
 		if rate, ok := rateLimits[endpoint.Port]; ok {
 			server.SetRateLimit(rate)
 			logger.Warn("listener rate limit applied", "region", endpoint.Region, "bytes_per_second", rate)
+		}
+		if total, ok := quotas[endpoint.Port]; ok {
+			server.SetQuota(total)
+			logger.Warn("listener quota applied", "region", endpoint.Region, "total_bytes", total)
 		}
 		listener, err := net.Listen("tcp", endpoint.Address)
 		if err != nil {

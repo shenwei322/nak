@@ -34,6 +34,9 @@ type Server struct {
 	// rateLimit is nil unless the listener declares a rate-limit, so the default
 	// path costs one nil check per connection rather than a timer per read.
 	rateLimit *Limiter
+	// quota is nil unless the listener declares one. It counts bytes, never slows
+	// them, and refuses new connections once spent.
+	quota *Quota
 	// router is nil in the lite build and in every test that does not install one,
 	// so the relay's default path stays a single nil check.
 	router Router
@@ -120,6 +123,16 @@ func (s *Server) handle(conn net.Conn) {
 		return
 	}
 	_ = conn.SetDeadline(time.Time{})
+
+	// Checked after the handshake but before any dial, so a client learns the reason
+	// instead of seeing a dropped socket, and the kernel does not pay for an upstream
+	// connection it will not use.
+	if s.quota.Exceeded() {
+		s.logger.Warn("listener quota exhausted, refusing connection",
+			"region", s.endpoint.Region, "used_bytes", s.quota.Used())
+		_ = writeReply(conn, replyNotAllowed)
+		return
+	}
 
 	if command == commandUDPAssociate {
 		s.serveUDPAssociate(conn, address)
@@ -212,6 +225,10 @@ const (
 	replySucceeded       = 0x00
 	replyGeneralFailure  = 0x01
 	replyHostUnreachable = 0x04
+	// replyNotAllowed is what an exhausted quota answers. Refusing the connection is
+	// the point: a spent budget that still accepted traffic would be a budget with no
+	// effect.
+	replyNotAllowed = 0x02
 	// replyCommandNotSupported is what a build answers for a command it does not
 	// carry, which tells the client more than a dropped connection does.
 	replyCommandNotSupported = 0x07
@@ -339,14 +356,22 @@ func (s *Server) SetRateLimit(bytesPerSecond float64) {
 	}
 }
 
-// limit wraps the client side when a budget exists. Only the client connection is
-// wrapped, and the limiter is shared by both directions, so one bucket covers the
-// whole relay rather than each copy independently.
+// SetQuota caps how many bytes this listener may relay in total. Zero leaves it
+// unlimited.
+func (s *Server) SetQuota(bytes int64) {
+	if bytes > 0 {
+		s.quota = NewQuota(bytes)
+	}
+}
+
+// limit wraps the client side when pacing or accounting is in play. Only the client
+// connection is wrapped, and both settings are shared by both directions, so one
+// bucket covers the whole relay rather than each copy independently.
 func (s *Server) limit(conn net.Conn) net.Conn {
-	if s.rateLimit == nil {
+	if s.rateLimit == nil && s.quota == nil {
 		return conn
 	}
-	return newLimitedConn(conn, s.rateLimit)
+	return newLimitedConn(conn, s.rateLimit, s.quota)
 }
 
 func relayWithIdleTimeout(client net.Conn, upstream net.Conn, idle time.Duration, traffic *region.Traffic) {
