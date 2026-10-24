@@ -207,7 +207,9 @@ Each of these was a real way the menu could mislead or break a deployment:
 - `gofmt -l .`：**0**（无输出）
 - `go vet ./...`：**0 警告**
 - `go test ./...`：**全绿**（7 个包有测试，合计 ~13s）
-- e2e 三脚本：依赖本机构建产物，CI 未接
+- e2e 脚本：`.github/workflows/ci.yml` 在 ubuntu-latest 上跑 §2 的全部检查，外加 lite ≤9.5MB /
+  full ≤40MB 的体积预算与一千条连接的内存上限。Windows 本地跑法不变；脚本里的二进制名带 `.exe`
+  后缀在 Linux 上照用，别「顺手」改成不带后缀
 - 直接依赖 6 个（go.mod）：uuid、websocket、sing、sing-vmess、quic-go、yaml.v3 + testify（测试）。加依赖先过内存纪律
 
 ---

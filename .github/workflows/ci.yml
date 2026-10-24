@@ -1,0 +1,99 @@
+name: checks
+
+# Every claim this repository makes about itself is checked here. The scripts existed
+# before this file and were run by hand, which means a claim held only as long as the
+# person making it remembered to run them.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.1'
+          cache: true
+
+      # Static checks first: a formatting failure should not wait for a build.
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "these files need gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: vet
+        run: go vet ./... && go vet -tags full ./...
+
+      - name: test
+        run: go test ./... && go test -tags full ./...
+
+      # The e2e scripts name their binaries with a .exe suffix even on Linux, so the
+      # build commands below match what AGENTS.md documents rather than what would be
+      # tidier on this runner.
+      - name: build
+        run: |
+          mkdir -p bin
+          CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o nak-test.exe .
+          CGO_ENABLED=0 go build -tags full -trimpath -ldflags "-s -w" -o nak-full.exe .
+          CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o bin/nak.exe .
+
+      # A lite binary above this ceiling means a batch was added to the default build
+      # instead of the full one. The number is from ADR-010.
+      - name: lite size budget
+        run: |
+          size=$(stat -c%s nak-test.exe)
+          echo "lite: $((size / 1024)) KiB"
+          limit=$((9500 * 1024))
+          if [ "$size" -gt "$limit" ]; then
+            echo "lite exceeds the 9.5 MB budget from ADR-010"
+            exit 1
+          fi
+          full=$(stat -c%s nak-full.exe)
+          full_limit=$((40 * 1024 * 1024))
+          if [ "$full" -gt "$full_limit" ]; then
+            echo "full exceeds the 40 MB ceiling from ADR-010"
+            exit 1
+          fi
+
+      # Checks that need no built binary.
+      - name: documentation, unit and matrix
+        run: |
+          python3 docs_check.py
+          python3 unit_check.py
+          python3 matrix_check.py
+
+      # Checks that drive the binary over real sockets.
+      - name: end to end
+        run: |
+          python3 e2e_check.py
+          python3 contract_check.py
+          python3 admin_e2e.py
+
+      - name: build-specific behaviours
+        run: |
+          python3 logformat_check.py
+          python3 panel_check.py
+          python3 quota_check.py
+          python3 subscription_check.py
+          python3 rules_check.py
+
+      - name: memory
+        run: |
+          python3 scripts/stress_check.py nak-test.exe 4 40
+          python3 scripts/stress_check.py nak-full.exe 4 40
+
+      # Memory is the first convention in this repository, so the ceiling is enforced
+      # here rather than only written down.
+      - name: memory ceiling
+        run: python3 scripts/stress_check.py nak-full.exe 10 100

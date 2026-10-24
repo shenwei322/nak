@@ -44,6 +44,20 @@ def memory(pid):
 
 
 def rss(pid):
+    """Resident set, from procfs where it exists and from the process object elsewhere.
+
+    The deployment target is Linux, so the number this check exists to defend has to be
+    the one Linux reports. Windows is where the code is written, so both are needed and
+    neither is allowed to become the only path.
+    """
+    status = f"/proc/{pid}/status"
+    if os.path.exists(status):
+        with open(status, "r", encoding="utf-8") as handle:
+            for line in handle:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1]) / 1024
+        raise AssertionError(f"{status} has no VmRSS line")
+
     output = subprocess.run(
         ["powershell", "-NoProfile", "-Command", f"(Get-Process -Id {pid}).WorkingSet64"],
         capture_output=True, text=True,
