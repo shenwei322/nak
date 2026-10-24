@@ -67,9 +67,10 @@ jobs:
           fi
 
       # Checks that need no built binary.
-      - name: documentation, unit and matrix
+      - name: documentation, unit, matrix and the workflow itself
         run: |
           python3 docs_check.py
+          python3 ci_check.py
           python3 unit_check.py
           python3 matrix_check.py
 

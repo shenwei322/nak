@@ -67,6 +67,10 @@ go build -o nak-test.exe . && python logformat_check.py
 python unit_check.py
 #   unit_check.py 核对 nak.service 的 ReadWritePaths 是否覆盖 profile 所在目录；改 unit 或改 override 路径必跑
 
+python ci_check.py
+#   ci_check.py 核对 ci.yml 与 AGENTS.md 一致：跑到的脚本都存在、AGENTS 要求的都跑到、
+#   两种构建与体积/内存门都在。改 workflow 或改必跑清单必跑
+
 python docs_check.py
 #   docs_check.py 核对索引与磁盘一致：每个文档都在索引里、ADR 编号连续、首行标题对得上、
 #   引用的 ADR 都有文件。改文档结构或加 ADR 必跑
