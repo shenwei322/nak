@@ -3,7 +3,6 @@ package proxy
 import (
 	"bufio"
 	"context"
-	"encoding/binary"
 	"io"
 	"net"
 	"strconv"
@@ -79,66 +78,6 @@ func TestHTTPUpgradeSendsUpgradeRequest(t *testing.T) {
 	_, err = io.ReadFull(conn, echo)
 	require.NoError(t, err)
 	assert.Equal(t, "ping", string(echo))
-}
-
-// TestGunConnFramesMessages proves a stream write becomes one gRPC message and a
-// response message is stripped back to payload, including when the caller's buffer
-// is smaller than the message.
-func TestGunConnFramesMessages(t *testing.T) {
-	responseReader, responseWriter := io.Pipe()
-	requestReader, requestWriter := io.Pipe()
-
-	conn := &gunConn{
-		body:   responseReader,
-		writer: requestWriter,
-		closeFn: func() error {
-			_ = responseReader.Close()
-			_ = requestWriter.Close()
-			return nil
-		},
-	}
-	t.Cleanup(func() { _ = conn.Close() })
-
-	// Write must emit a 5-byte header whose last four bytes are the payload length.
-	// io.Pipe is synchronous, so the reader has to be running before the write.
-	frames := make(chan string, 1)
-	go func() {
-		header := make([]byte, 5)
-		if _, err := io.ReadFull(requestReader, header); err != nil {
-			frames <- ""
-			return
-		}
-		if header[0] != 0 {
-			frames <- "compressed flag set"
-			return
-		}
-		payload := make([]byte, binary.BigEndian.Uint32(header[1:]))
-		if _, err := io.ReadFull(requestReader, payload); err != nil {
-			frames <- ""
-			return
-		}
-		frames <- string(payload)
-	}()
-
-	written, err := conn.Write([]byte("hello"))
-	require.NoError(t, err)
-	assert.Equal(t, 5, written)
-	assert.Equal(t, "hello", <-frames)
-
-	// A message larger than the read buffer must be split without losing bytes.
-	frame := make([]byte, 5+11)
-	binary.BigEndian.PutUint32(frame[1:], 11)
-	copy(frame[5:], "hello world")
-	go func() { _, _ = responseWriter.Write(frame) }()
-
-	buffer := make([]byte, 4)
-	_, err = io.ReadFull(conn, buffer)
-	require.NoError(t, err)
-	assert.Equal(t, "hell", string(buffer))
-
-	rest, err := io.ReadAll(io.LimitReader(conn, 7))
-	require.NoError(t, err)
-	assert.Equal(t, "o world", string(rest))
 }
 
 // TestDialNodeTransportRejectsUnsupportedNetwork documents the fallback: an

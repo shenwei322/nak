@@ -114,9 +114,17 @@ func warnIgnoredOptions(entry config.ProxyEntry, tcpConcurrent bool, logger inte
 			"congestion-controller cannot be selected on this QUIC stack; the default sender is used",
 			"node", entry.Name, "value", entry.CongestionController)
 	}
+	// The TLS layer reports what this build cannot express: the default build has
+	// no uTLS, so a fingerprint or disable-sni is dropped rather than honoured.
+	for _, message := range tlsFallbacks(entry) {
+		warnOnce(message, message, "node", entry.Name)
+	}
 }
 
 func buildOne(entry config.ProxyEntry) (Dialer, error) {
+	if err := transportSupported(entry); err != nil {
+		return nil, err
+	}
 	switch strings.ToLower(entry.Type) {
 	case "socks5", "socks":
 		return newSocks5Dialer(entry)

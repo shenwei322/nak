@@ -1,3 +1,5 @@
+//go:build full
+
 package proxy
 
 import (
@@ -5,7 +7,6 @@ import (
 	"crypto/tls"
 	"fmt"
 	"net"
-	"strings"
 
 	utls "github.com/metacubex/utls"
 
@@ -32,29 +33,11 @@ type nodeTLS struct {
 // newNodeTLS builds the TLS settings for one entry. It returns nil when the node
 // does not use TLS at all.
 func newNodeTLS(entry config.ProxyEntry) (*nodeTLS, error) {
-	if !entry.TLS && entry.RealityOpts == nil {
+	if !usesTLS(entry) {
 		return nil, nil
 	}
 
-	serverName := strings.TrimSpace(entry.TLSServerName())
-	nextProtos := entry.ALPN
-	if len(nextProtos) == 0 {
-		if entry.UsesH2() || entry.UsesGrpc() {
-			nextProtos = []string{"h2"}
-		} else {
-			nextProtos = []string{"http/1.1"}
-		}
-	}
-
-	cfg := &tls.Config{
-		ServerName:         serverName,
-		InsecureSkipVerify: entry.SkipCertVerify,
-		MinVersion:         tls.VersionTLS12,
-		NextProtos:         nextProtos,
-	}
-	if pinned := strings.TrimSpace(entry.Fingerprint); pinned != "" {
-		verifyPinnedCertificate(cfg, pinned)
-	}
+	cfg := buildTLSConfig(entry)
 
 	reality, err := parseReality(entry)
 	if err != nil {
@@ -139,3 +122,7 @@ func (t *nodeTLS) serverName() string {
 	}
 	return t.config.ServerName
 }
+
+// tlsFallbacks lists the profile options this build cannot honour. This build
+// honours all of them.
+func tlsFallbacks(config.ProxyEntry) []string { return nil }
