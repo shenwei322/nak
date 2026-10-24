@@ -40,7 +40,7 @@ ADR-001 把 TUN、DNS 拦截、UDP 中继、规则引擎、geo 数据库、进�
 | 批次 | 内容 | 完成判据 |
 |---|---|---|
 | B1 | Shadowsocks 经典 AEAD（`aes-128/192/256-gcm`、`chacha20-ietf-poly1305`） | **已完成**：与独立实现的服务端半互通，两种 cipher 各有往返测试 |
-| B1b | Shadowsocks 2022（`2022-blake3-*`） | 先评估 BLAKE3 依赖的体积代价；标的是 full 不超过 40 MB |
+| B1b | Shadowsocks 2022 | **完成**：`2022-blake3-*` 走 `sing-shadowsocks` 的 `shadowaead_2022`（BLAKE3 派生、session id、时间戳防重放都由库负责），有真实服务端往返测试与错密码测试。代价 full +0.31 MB |
 | B2 | 规则引擎（domain / domain-suffix / domain-keyword / ip-cidr / geoip 静态表） | **已完成**（除 geoip）：命中规则走指定出站，DIRECT 走本机直连；有反例测试与端到端路由验证 |
 | B3 | UDP 中继（SOCKS5 UDP ASSOCIATE；协议内 UDP over stream） | **部分完成**：ASSOCIATE、socks5 上游、DIRECT 出口、trojan 与 vless 的协议内 UDP 已通；socks5 有真实往返测试，trojan 有逐字节帧测试，vless 走库的 packet tunnel（每个目标一条，`UDPDialerTo`）但**尚无真实服务端端到端验证**；vmess 未做 |
 | B4 | DNS 解析与 fake-ip | **部分完成**：解析、缓存与 IP-CIDR 对域名的匹配已通（有单测与规则集成测试）；fake-ip 随 TUN 永久排除 |
