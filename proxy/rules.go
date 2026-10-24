@@ -40,6 +40,13 @@ type RuleSet struct {
 	// once at load time instead of silently applying a shorter rule list than the
 	// profile asked for.
 	skipped []string
+	// resolve is nil unless a caller supplied one. It is only consulted when the
+	// set contains an IP rule and the destination is a name, because that is the
+	// only case where resolving can change the outcome.
+	resolve func(host string) []net.IP
+	// needsIP records whether any IP rule was compiled, so a rule set made only of
+	// DOMAIN lines never pays for a lookup.
+	needsIP bool
 }
 
 // ParseRules compiles Clash rule lines. An unparsable line is an error rather
@@ -84,6 +91,7 @@ func ParseRules(lines []string) (*RuleSet, error) {
 			if err != nil {
 				return nil, fmt.Errorf("rule %d: %w", i+1, err)
 			}
+			set.needsIP = true
 			set.entries = append(set.entries, ruleEntry{kind: ruleCIDR, ipNet: ipNet, target: fields[2]})
 
 		case "MATCH", "FINAL":
@@ -128,13 +136,18 @@ func (r *RuleSet) Route(destination string) (string, bool) {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
 	host = strings.Trim(host, "[]")
 
-	var ip net.IP
+	var ips []net.IP
 	if parsed := net.ParseIP(host); parsed != nil {
-		ip = parsed
+		ips = []net.IP{parsed}
+	} else if r.needsIP && r.resolve != nil {
+		// A domain against an IP-CIDR rule cannot match without an address, so the
+		// lookup happens here rather than being deferred to the dial, where the rule
+		// would already have been skipped.
+		ips = r.resolve(host)
 	}
 
 	for _, entry := range r.entries {
-		if !entry.matches(host, ip) {
+		if !entry.matches(host, ips) {
 			continue
 		}
 		if strings.EqualFold(entry.target, DirectTarget) {
@@ -145,7 +158,16 @@ func (r *RuleSet) Route(destination string) (string, bool) {
 	return "", false
 }
 
-func (e ruleEntry) matches(host string, ip net.IP) bool {
+// SetResolver lets the rule engine turn a name into addresses. Passing nil disables
+// lookups, which is what the lite build does and what a profile without a dns
+// section gets.
+func (r *RuleSet) SetResolver(resolve func(host string) []net.IP) {
+	if r != nil {
+		r.resolve = resolve
+	}
+}
+
+func (e ruleEntry) matches(host string, ips []net.IP) bool {
 	switch e.kind {
 	case ruleDomain:
 		return host == e.value
@@ -156,7 +178,12 @@ func (e ruleEntry) matches(host string, ip net.IP) bool {
 	case ruleDomainKeyword:
 		return strings.Contains(host, e.value)
 	case ruleCIDR:
-		return ip != nil && e.ipNet.Contains(ip)
+		for _, ip := range ips {
+			if e.ipNet.Contains(ip) {
+				return true
+			}
+		}
+		return false
 	case ruleMatch:
 		return true
 	}

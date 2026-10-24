@@ -42,6 +42,7 @@ type Profile struct {
 	// again. It is nak's own section: a Clash profile has nowhere to state its own
 	// source, and a kernel that cannot refresh its node list needs a human to do it.
 	Subscription Subscription `yaml:"subscription"`
+	DNS          DNS          `yaml:"dns"`
 }
 
 // ProxyEntry is one outbound node. Only the fields this kernel can dial are
@@ -228,6 +229,15 @@ type ProxyGroup struct {
 	// Lazy is a pointer so "unset" and "explicitly false" stay distinguishable:
 	// unset keeps the ADR-006 behaviour of not polling an idle region.
 	Lazy *bool `yaml:"lazy"`
+}
+
+// DNS is the part of Clash's dns section this kernel uses: servers to ask when a
+// rule needs an address for a name. fake-ip is absent by design, not by omission:
+// answering for a fake address needs a TUN device to route it, and ADR-010 excludes
+// TUN permanently in both builds.
+type DNS struct {
+	Enable     bool     `yaml:"enable"`
+	Nameserver []string `yaml:"nameserver"`
 }
 
 // Subscription is where the profile came from and how often to ask for it again.

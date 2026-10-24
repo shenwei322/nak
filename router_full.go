@@ -8,6 +8,7 @@ import (
 
 	"github.com/shenwei322/nak/config"
 	"github.com/shenwei322/nak/proxy"
+	"github.com/shenwei322/nak/resolver"
 	"github.com/shenwei322/nak/socks"
 )
 
@@ -29,5 +30,15 @@ func buildRouter(profile *config.Profile, logger *slog.Logger) (socks.Router, er
 	if count := len(profile.Rules) - len(rules.Skipped()); count > 0 {
 		logger.Info("rules loaded", "count", count, "skipped", len(rules.Skipped()))
 	}
+
+	// Without this, an IP-CIDR rule silently never matches a domain destination,
+	// and the operator sees traffic leave through the listener's region while the
+	// rule they wrote says otherwise. A dns section that is absent or disabled
+	// leaves the resolver off, which keeps the old behaviour explicit.
+	if profile.DNS.Enable {
+		rules.SetResolver(resolver.New(profile.DNS.Nameserver).LookupIP)
+		logger.Info("rule engine will resolve names", "servers", len(profile.DNS.Nameserver))
+	}
+
 	return rules, nil
 }
