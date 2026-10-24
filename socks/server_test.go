@@ -68,7 +68,7 @@ func TestHandshakeReadsIPv4Destination(t *testing.T) {
 		_, _ = client.Write([]byte{0x05, 0x01, 0x00, 0x01, 93, 184, 216, 34, 0x01, 0xBB})
 	}()
 
-	address, err := serverConn.handshake(server)
+	_, address, err := serverConn.handshake(server)
 	require.NoError(t, err)
 	assert.Equal(t, "93.184.216.34:443", address)
 }
@@ -95,13 +95,15 @@ func TestHandshakeReadsDomainDestination(t *testing.T) {
 		_, _ = client.Write(request)
 	}()
 
-	address, err := serverConn.handshake(server)
+	_, address, err := serverConn.handshake(server)
 	require.NoError(t, err)
 	assert.Equal(t, "api.openai.com:443", address)
 }
 
-// TestHandshakeRejectsUnsupportedCommand proves BIND and UDP ASSOCIATE are
-// refused with the correct reply code instead of hanging.
+// TestHandshakeRejectsUnsupportedCommand proves BIND is refused with the correct
+// reply code instead of hanging. UDP ASSOCIATE is not tested here because the
+// answer now depends on the build, and each build pins its own behaviour in
+// udp_test.go and udp_lite_test.go.
 func TestHandshakeRejectsUnsupportedCommand(t *testing.T) {
 	client, server := newPipePair(t)
 	_ = client.SetDeadline(time.Now().Add(5 * time.Second))
@@ -115,8 +117,8 @@ func TestHandshakeRejectsUnsupportedCommand(t *testing.T) {
 		if _, err := io.ReadFull(client, reply); err != nil {
 			return
 		}
-		// UDP ASSOCIATE, which this kernel does not implement.
-		_, _ = client.Write([]byte{0x05, 0x03, 0x00, 0x01, 1, 2, 3, 4, 0x00, 0x50})
+		// BIND: a proxy kernel has no inbound listener for a peer to call back to.
+		_, _ = client.Write([]byte{0x05, 0x02, 0x00, 0x01, 1, 2, 3, 4, 0x00, 0x50})
 
 		frame := make([]byte, 10)
 		if _, err := io.ReadFull(client, frame); err == nil {
@@ -124,7 +126,7 @@ func TestHandshakeRejectsUnsupportedCommand(t *testing.T) {
 		}
 	}()
 
-	_, err := serverConn.handshake(server)
+	_, _, err := serverConn.handshake(server)
 	require.Error(t, err)
 
 	select {
@@ -207,7 +209,7 @@ func TestHandshakeRefusesWhenNoAuthIsNotOffered(t *testing.T) {
 
 	result := make(chan error, 1)
 	go func() {
-		_, err := serverConn.handshake(server)
+		_, _, err := serverConn.handshake(server)
 		result <- err
 	}()
 

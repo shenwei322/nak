@@ -227,6 +227,65 @@ func (m *Manager) RegionByTarget(target string) (*Region, bool) {
 	return nil, false
 }
 
+// AcquireUDP opens a datagram path through the region. Node selection mirrors
+// acquireConn so a UDP association fails over the same way a TCP connection does,
+// then stops at the first node that can actually carry datagrams: a node that only
+// speaks stream protocols is skipped with a named reason instead of accepting the
+// association and dropping every packet.
+func (m *Manager) AcquireUDP(ctx context.Context, region *Region) (proxy.UDPConn, string, error) {
+	region.membersMu.RLock()
+	members := append([]string(nil), region.Members...)
+	region.membersMu.RUnlock()
+	if len(members) == 0 {
+		return nil, "", fmt.Errorf("region %q has no members", region.Name)
+	}
+
+	active := int(region.active.Load())
+	if region.Mode == "load-balance" {
+		active = int(region.roundRobin.Add(1)-1) % len(members)
+	}
+
+	attemptBudget := m.settings.DialTimeout
+	if attemptBudget <= 0 {
+		attemptBudget = proxy.DefaultHandshakeTimeout
+	}
+
+	var lastErr error
+	for offset := range len(members) {
+		index := (active + offset) % len(members)
+		member := members[index]
+
+		if m.registry.HealthOf(member).CoolUntil > time.Now().Unix() {
+			continue
+		}
+
+		dialer, ok := m.registry.Lookup(member)
+		if !ok {
+			continue
+		}
+		udpDialer, ok := dialer.(proxy.UDPDialer)
+		if !ok {
+			lastErr = fmt.Errorf("node %q cannot carry UDP", member)
+			continue
+		}
+
+		attemptCtx, cancel := context.WithTimeout(ctx, attemptBudget)
+		conn, err := udpDialer.DialUDP(attemptCtx)
+		cancel()
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		region.active.Store(int32(index))
+		return conn, member, nil
+	}
+
+	if lastErr == nil {
+		lastErr = fmt.Errorf("no node in region %q is healthy", region.Name)
+	}
+	return nil, "", lastErr
+}
+
 // MembersSnapshot returns a copy of the current member list.
 func (r *Region) MembersSnapshot() []string {
 	r.membersMu.RLock()

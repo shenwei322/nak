@@ -111,12 +111,17 @@ func (s *Server) handle(conn net.Conn) {
 	// The handshake is bounded; a client that stalls must not pin a goroutine.
 	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
 
-	address, err := s.handshake(conn)
+	command, address, err := s.handshake(conn)
 	if err != nil {
 		s.logger.Debug("socks handshake failed", "region", s.endpoint.Region, "error", err)
 		return
 	}
 	_ = conn.SetDeadline(time.Time{})
+
+	if command == commandUDPAssociate {
+		s.serveUDPAssociate(conn, address)
+		return
+	}
 
 	label, direct := s.routeFor(address)
 	if direct {
@@ -204,20 +209,30 @@ const (
 	replySucceeded       = 0x00
 	replyGeneralFailure  = 0x01
 	replyHostUnreachable = 0x04
+	// replyCommandNotSupported is what a build answers for a command it does not
+	// carry, which tells the client more than a dropped connection does.
+	replyCommandNotSupported = 0x07
 )
 
-func (s *Server) handshake(conn net.Conn) (string, error) {
+// SOCKS5 commands. BIND is refused in every build: a proxy kernel has no inbound
+// listener for a peer to call back to.
+const (
+	commandConnect      = 0x01
+	commandUDPAssociate = 0x03
+)
+
+func (s *Server) handshake(conn net.Conn) (byte, string, error) {
 	header := make([]byte, 2)
 	if _, err := io.ReadFull(conn, header); err != nil {
-		return "", err
+		return 0, "", err
 	}
 	if header[0] != 0x05 {
-		return "", fmt.Errorf("unsupported socks version %d", header[0])
+		return 0, "", fmt.Errorf("unsupported socks version %d", header[0])
 	}
 
 	methods := make([]byte, int(header[1]))
 	if _, err := io.ReadFull(conn, methods); err != nil {
-		return "", err
+		return 0, "", err
 	}
 	// No authentication: the listener binds to loopback or a private interface,
 	// and the gateway is the only client. A client that did not offer NO AUTH
@@ -231,36 +246,39 @@ func (s *Server) handshake(conn net.Conn) (string, error) {
 	}
 	if !noAuthOffered {
 		_, _ = conn.Write([]byte{0x05, 0xFF})
-		return "", fmt.Errorf("socks client offered no supported auth method")
+		return 0, "", fmt.Errorf("socks client offered no supported auth method")
 	}
 	if _, err := conn.Write([]byte{0x05, 0x00}); err != nil {
-		return "", err
+		return 0, "", err
 	}
 
 	request := make([]byte, 4)
 	if _, err := io.ReadFull(conn, request); err != nil {
-		return "", err
+		return 0, "", err
 	}
 	if request[0] != 0x05 {
-		return "", fmt.Errorf("unsupported request version %d", request[0])
+		return 0, "", fmt.Errorf("unsupported request version %d", request[0])
 	}
-	if request[1] != 0x01 {
-		// BIND and UDP ASSOCIATE are not implemented by design.
-		_ = writeReply(conn, 0x07)
-		return "", fmt.Errorf("unsupported command %d", request[1])
+	switch request[1] {
+	case commandConnect, commandUDPAssociate:
+	default:
+		// BIND and anything else is refused here; whether UDP ASSOCIATE is
+		// actually served is the build's business, and it answers 0x07 itself.
+		_ = writeReply(conn, replyCommandNotSupported)
+		return 0, "", fmt.Errorf("unsupported command %d", request[1])
 	}
 
 	host, err := readAddress(conn, request[3])
 	if err != nil {
-		return "", err
+		return 0, "", err
 	}
 
 	portBytes := make([]byte, 2)
 	if _, err := io.ReadFull(conn, portBytes); err != nil {
-		return "", err
+		return 0, "", err
 	}
 	port := binary.BigEndian.Uint16(portBytes)
-	return net.JoinHostPort(host, strconv.Itoa(int(port))), nil
+	return request[1], net.JoinHostPort(host, strconv.Itoa(int(port))), nil
 }
 
 func readAddress(conn net.Conn, addressType byte) (string, error) {
