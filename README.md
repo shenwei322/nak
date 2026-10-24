@@ -1,8 +1,9 @@
 # nak — Narrow AI Kernel
 
 <p>
+  <a href="https://github.com/shenwei322/nak/releases/tag/v1.0.0"><img alt="release v1.0.0" src=".github/badges/release.svg"></a>
   <img alt="go 1.25.1" src=".github/badges/go.svg">
-  <img alt="binary 11.02 MB" src=".github/badges/binary.svg">
+  <img alt="binary 9.18 MB" src=".github/badges/binary.svg">
   <img alt="idle rss 19.6 MB" src=".github/badges/idle-rss.svg">
   <img alt="scope: TCP only" src=".github/badges/scope.svg">
   <img alt="license MIT" src=".github/badges/license.svg">
