@@ -3,6 +3,7 @@ package menu
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -28,6 +29,33 @@ type listenerEntry struct {
 	Port  int
 	Proxy string
 	node  *yaml.Node
+}
+
+// validateControllerAddress rejects an address the kernel cannot bind, so a typo
+// is caught in the menu instead of surfacing as a daemon that will not start.
+//
+// The check is deliberately about shape rather than reachability: whether a port
+// is free is the kernel's problem at bind time, but "not-an-address" is a typo the
+// menu can see immediately.
+func validateControllerAddress(address string) error {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return fmt.Errorf("地址需要写成 host:port，例如 127.0.0.1:9091")
+	}
+	parsed, err := strconv.Atoi(port)
+	if err != nil || parsed < 1 || parsed > 65535 {
+		return fmt.Errorf("端口必须是 1-65535")
+	}
+	if host == "" {
+		return fmt.Errorf("需要写明监听地址，例如 0.0.0.0 或 127.0.0.1")
+	}
+	// A host that is neither a literal IP nor "localhost" would be resolved at
+	// bind time, and a name that does not resolve fails there. Rejecting it here
+	// keeps the menu from writing an address the kernel cannot use.
+	if host != "localhost" && net.ParseIP(host) == nil {
+		return fmt.Errorf("%q 不是有效的 IP 地址或 localhost", host)
+	}
+	return nil
 }
 
 // openProfile reads a profile into an editable tree.
@@ -152,6 +180,12 @@ func (d *profileDoc) listeners() []listenerEntry {
 // The group name carries the port as well, and a gateway reads that name back to
 // map a group to a listener. Renaming alongside the listener keeps the file
 // honest instead of leaving two different ports for the same region.
+//
+// A group referenced by more than one listener is refused rather than renamed.
+// The name can only carry one port, so with two listeners the rename would either
+// break the sibling's reference or leave the group claiming a port it no longer
+// binds — and the kernel validates that reference at startup, so the result would
+// be a service that will not come up.
 func (d *profileDoc) setListenerPort(index int, port int) error {
 	entries := d.listeners()
 	if index < 0 || index >= len(entries) {
@@ -159,6 +193,19 @@ func (d *profileDoc) setListenerPort(index int, port int) error {
 	}
 
 	entry := entries[index]
+	if entry.Proxy != "" {
+		shared := 0
+		for position, other := range entries {
+			if other.Proxy == entry.Proxy && position != index {
+				shared++
+			}
+		}
+		if shared > 0 {
+			return fmt.Errorf("组 %s 被 %d 个监听共用，改端口会破坏其他监听；请先在配置文件中拆分为独立组",
+				entry.Proxy, shared+1)
+		}
+	}
+
 	oldPort := entry.Port
 	setIntField(entry.node, "port", port)
 
@@ -252,6 +299,41 @@ func (d *profileDoc) nodeNames() []string {
 	return names
 }
 
+// regionsOfGroupMembers lists the members of a named group that the profile also
+// declares as nodes. A member naming a node the profile does not define would load
+// into the group but never dial, which is the state worth reporting.
+func (d *profileDoc) regionsOfGroupMembers(group string) []string {
+	groups := field(d.root, "proxy-groups")
+	if groups == nil || groups.Kind != yaml.SequenceNode {
+		return nil
+	}
+
+	known := make(map[string]struct{})
+	for _, name := range d.nodeNames() {
+		known[name] = struct{}{}
+	}
+
+	for _, item := range groups.Content {
+		name := field(item, "name")
+		if name == nil || name.Value != group {
+			continue
+		}
+		members := field(item, "proxies")
+		if members == nil || members.Kind != yaml.SequenceNode {
+			return nil
+		}
+
+		dialable := make([]string, 0, len(members.Content))
+		for _, member := range members.Content {
+			if _, exists := known[member.Value]; exists {
+				dialable = append(dialable, member.Value)
+			}
+		}
+		return dialable
+	}
+	return nil
+}
+
 // regionsOf reports which region groups list a node, so the detail view answers
 // "what will break if this node dies" rather than only what exists.
 func (d *profileDoc) regionsOf(node string) []string {
@@ -281,4 +363,20 @@ func (d *profileDoc) regionsOf(node string) []string {
 		}
 	}
 	return regions
+}
+
+// groupNames lists the declared proxy group names, which the validator needs to
+// tell a listener that names a real group from one that names nothing.
+func (d *profileDoc) groupNames() []string {
+	groups := field(d.root, "proxy-groups")
+	if groups == nil || groups.Kind != yaml.SequenceNode {
+		return nil
+	}
+	names := make([]string, 0, len(groups.Content))
+	for _, item := range groups.Content {
+		if name := field(item, "name"); name != nil {
+			names = append(names, name.Value)
+		}
+	}
+	return names
 }
