@@ -9,6 +9,21 @@ Type=simple
 ExecStart=/opt/nak/nak -f /opt/nak/sub.yaml
 WorkingDirectory=/opt/nak
 
+# Go returns freed heap to the OS lazily by default (MADV_FREE), which leaves RSS
+# sitting at the post-load high-water mark long after traffic stops. On a host that
+# also runs Postgres, Redis, the gateway, and nginx, that idle reservation is the
+# difference between a kernel that looks lightweight and one that does not.
+# MADV_DONTNEED hands pages back immediately, so a spike costs memory only while
+# it lasts.
+Environment=GODEBUG=madvdontneed=1
+
+# A soft ceiling rather than only a hard one: the collector works harder as the
+# heap approaches it, so steady-state RSS stays near the working set instead of
+# growing to the memory limit and being killed there. 48 MiB sits above the
+# measured 39.8 MiB peak under 160 connections, leaving room for a burst without
+# leaving room for a runaway.
+Environment=GOMEMLIMIT=48MiB
+
 # The kernel only forwards TCP. It needs no writable state, so the whole
 # filesystem is read-only apart from a private temp dir.
 NoNewPrivileges=yes
@@ -27,8 +42,12 @@ SystemCallArchitectures=native
 # The host has 1.6 GB and also runs Postgres, Redis, the gateway, and nginx. A
 # cap keeps a runaway profile from triggering the system OOM killer, which is
 # what made the machine unreachable instead of merely slow.
-MemoryHigh=96M
-MemoryMax=160M
+#
+# The soft limit sits well above the measured 39.8 MiB peak under 160 connections,
+# so it is a ceiling for something going wrong rather than a budget the working
+# kernel spends. MemoryMax is the hard backstop behind it.
+MemoryHigh=64M
+MemoryMax=128M
 MemoryAccounting=yes
 
 # Health checks and failover recover on their own, so restart a crashed process

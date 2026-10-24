@@ -3,15 +3,36 @@
 A small proxy kernel that gives each outbound region its own SOCKS5 listener, so a
 gateway can route a request through a specific country by choosing a port.
 
-"Narrow" is the design, not modesty. The kernel handles only what an AI API gateway
-needs — plain TCP to a known host — and refuses everything else. That refusal is
-where the memory difference comes from: ~20 MB here against ~300 MB for a
-general-purpose kernel. Adding a feature that widens the scope should be weighed
-against that number, because the number is the point.
+"Lightweight" is the design, not modesty. The kernel handles only what an AI API
+gateway needs — plain TCP to a known host — and refuses everything else. That
+refusal is where the footprint comes from.
 
-It exists because a general-purpose proxy kernel (mihomo) needed ~300 MB to run on
+## Measured footprint
+
+Both kernels were measured on the same host (1.6 GB, Shanghai), which also runs
+Postgres, Redis, the gateway, and nginx. Figures are from `/proc/<pid>/status`, not
+from documentation.
+
+| | nak | mihomo | ratio |
+| --- | --- | --- | --- |
+| Binary (linux/amd64) | 8.82 MB | 59.10 MB | 6.7× smaller |
+| Idle RSS | 19.6 MB | 94.6 MB | 4.8× less |
+| Threads idle | 8 | 8 | equal |
+| 40 concurrent relays | 29.7 MB | — | +10.1 MB |
+
+Under sustained load the resident set stays bounded: four rounds of 40 connections
+(160 in total) moved RSS from 29.7 MB to 39.8 MB while the open-handle count held
+flat at 14, so the growth is the collector's working set rather than a connection
+leak. A soft `GOMEMLIMIT` and `GODEBUG=madvdontneed=1` in the unit file keep that
+working set from being a permanent reservation — Go otherwise returns freed heap
+to the OS lazily and RSS reads high long after traffic stops.
+
+Adding a feature that widens the scope should be weighed against these numbers,
+because the numbers are the point.
+
+It exists because a general-purpose proxy kernel (mihomo) needed 94.6 MB to run on
 a 1.6 GB host that also runs Postgres, Redis, a gateway, and nginx. `nak` does only
-what an AI API gateway needs — plain TCP through a known host — and fits in ~20 MB.
+what an AI API gateway needs — plain TCP through a known host — and fits in 19.6 MB.
 
 ## What it deliberately does not do
 
