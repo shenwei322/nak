@@ -64,6 +64,9 @@ go build -o nak-test.exe . && python e2e_check.py
 go build -o nak-test.exe . && python logformat_check.py
 #   logformat_check.py 起真实二进制三次：json 必须可解析、缺省必须仍是 text、错值必须启动失败
 
+python unit_check.py
+#   unit_check.py 核对 nak.service 的 ReadWritePaths 是否覆盖 profile 所在目录；改 unit 或改 override 路径必跑
+
 python matrix_check.py
 #   matrix_check.py 核对 功能差距矩阵 的协议列与 proxy.Build 的注册表是否一致；改协议必跑
 
@@ -166,8 +169,8 @@ Each of these was a real way the menu could mislead or break a deployment:
 
 ## 6. 已知坑
 
-- **`ProtectSystem=strict` 与 override 写入冲突（P1，未修）**：unit 全文件系统只读，override 缺省写在 `/opt/nak/sub.yaml.override.yaml`，部署形态下控制台写端点会因写盘失败报错。修法是补 `ReadWritePaths=/opt/nak`。跟踪于 docs/nak-dev-docs/8-部署运维/TODO
-- **`tolerance` 已解析未消费**：`config.go` 读组级 tolerance（缺省 50ms），但 `region.sweep` 选点只取最快者。改动前先决定去留（TODO P3）
+- **`ProtectSystem=strict` 与 override 写入（P1，已修）**：unit 现在有 `ReadWritePaths=/opt/nak`；`unit_check.py` 核对 profile 目录是否被这些路径覆盖，回退修复则该检查失败
+- **`tolerance` 的语义是防抖动，不是负载分担**：`url-test` 模式下，当前节点若仍在「最快延迟 + tolerance」以内就保持不变，避免为几毫秒来回切换（`region.sweep`，由 `TestSweepKeepsNodeWithinTolerance` 与 `TestSweepSwitchesOutsideTolerance` 覆盖）。它与 mihomo 的同名键不同：mihomo 在容差内做负载分担，这里不做——region 是「一个国家的出口」，把请求分给慢节点违背这个内核的取舍
 - **菜单拒绝非 TTY 输入**：管道喂 stdin 会报错退出（防 EOF 空转）。测试驱动菜单用 `menu.Options{In: io.Reader}`，不要伪造 TTY
 - **`region` 包测试 ~10s**：真实拨号语义的测量，不是慢，别加 `-short` 跳过逻辑
 - **`proxy/realprofile_test.go`** 读 `testdata/prod-sub.yaml`，文件缺失时跳过——保持跳过语义，**绝不**构造真实凭据文件提交
