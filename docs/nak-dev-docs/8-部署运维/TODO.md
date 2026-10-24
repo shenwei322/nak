@@ -5,7 +5,10 @@
 
 ## 活跃待办
 
-1. **修复 unit 与 override 的读写冲突**（P1）
+1. ~~**修复 unit 与 override 的读写冲突**（P1）~~ —— **已修**（`913e8ac`）。
+   `nak.service` 增加 `ReadWritePaths=/opt/nak`；`unit_check.py` 核对 profile 目录是否被这些
+   路径覆盖，回退修复则检查失败；写盘失败的错误信息现在会点名 `ReadWritePaths`。
+   原描述保留如下，作为这条记录的历史：
    `nak.service` 的 `ProtectSystem=strict` 使 `/opt/nak` 只读，override 文件写不进去，
    控制台写端点在部署形态下失败。补 `ReadWritePaths=/opt/nak`（或把 `override-path`
    指向 unit 可写路径），并补一条 e2e 断言「POST /nodes 后重启，节点仍在」。
