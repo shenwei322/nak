@@ -64,6 +64,9 @@ go build -o nak-test.exe . && python e2e_check.py
 go build -tags full -o nak-full.exe . && python panel_check.py
 #   panel_check.py 起两个构建问 /panel：full 必须给页面且拒写，lite 必须回 501 并点名构建标签
 
+go build -tags full -o nak-full.exe . && python quota_check.py
+#   quota_check.py 起真实二进制 + SOCKS 客户端：额度花完后第二次连接必须收到 0x02
+
 go build -tags full -o nak-full.exe . && python subscription_check.py
 #   subscription_check.py 用一个本地 HTTP 服务器喂 profile：full 必须替换并留 .bak，lite 必须不动
 
