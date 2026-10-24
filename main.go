@@ -81,9 +81,11 @@ func run(configPath string) error {
 	}
 
 	settings := profile.Settings()
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
-		Level: settings.LogLevel,
-	}))
+	handler, handlerErr := newLogHandler(os.Stdout, settings.LogFormat, settings.LogLevel)
+	if handlerErr != nil {
+		return handlerErr
+	}
+	logger := slog.New(handler)
 
 	registry := proxy.NewRegistry()
 	built, err := proxy.Build(profile, logger)

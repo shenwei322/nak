@@ -28,8 +28,11 @@ type Profile struct {
 	Secret string `yaml:"secret"`
 	// OverridePath is where the kernel stores operator edits, defaulting to a
 	// file beside the profile.
-	OverridePath            string       `yaml:"override-path"`
-	LogLevel                string       `yaml:"log-level"`
+	OverridePath string `yaml:"override-path"`
+	LogLevel     string `yaml:"log-level"`
+	// LogFormat selects the log encoding. Gateways aggregate by field, so a profile
+	// that feeds a collector asks for json; a human reading a terminal keeps text.
+	LogFormat               string       `yaml:"log-format"`
 	Proxies                 []ProxyEntry `yaml:"proxies"`
 	ProxyGroups             []ProxyGroup `yaml:"proxy-groups"`
 	Listeners               []Listener   `yaml:"listeners"`
@@ -273,6 +276,8 @@ type Listener struct {
 
 // Settings holds the process-level options the kernel honors.
 type Settings struct {
+	// LogFormat is the encoding the profile asked for, already lowercased.
+	LogFormat          string
 	ExternalController string
 	// Secret authenticates controller write requests. An empty secret leaves the
 	// API read-only-safe only when the controller is bound to loopback, so the
@@ -348,6 +353,7 @@ func (p *Profile) Settings() Settings {
 		Secret:             strings.TrimSpace(p.Secret),
 		OverridePath:       strings.TrimSpace(p.OverridePath),
 		LogLevel:           parseLogLevel(p.LogLevel),
+		LogFormat:          strings.ToLower(strings.TrimSpace(p.LogFormat)),
 		// Thirty-four nodes on a short cycle is steady background load. A longer
 		// interval with lazy groups keeps failover useful without constant work.
 		HealthCheckInterval:    10 * time.Minute,
