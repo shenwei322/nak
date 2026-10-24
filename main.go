@@ -141,6 +141,7 @@ func run(configPath string) error {
 	}
 
 	var listeners []*socks.Server
+	listenerByPort := map[int]*socks.Server{}
 	for _, endpoint := range regions.Endpoints() {
 		server := socks.NewServer(endpoint, regions, logger, settings.IdleTimeout)
 		if router != nil {
@@ -154,6 +155,7 @@ func run(configPath string) error {
 			server.SetQuota(total)
 			logger.Warn("listener quota applied", "region", endpoint.Region, "total_bytes", total)
 		}
+		listenerByPort[endpoint.Port] = server
 		listener, err := net.Listen("tcp", endpoint.Address)
 		if err != nil {
 			return fmt.Errorf("listen %s: %w", endpoint.Address, err)
@@ -192,6 +194,24 @@ func run(configPath string) error {
 			return fmt.Errorf("controller listen %s: %w", address, err)
 		}
 		controllerServer, err = control.NewServer(regions, registry, adminManager, logger, settings)
+		if err == nil {
+			// The callback is what keeps port order stable across polls; a map here
+			// would reshuffle the array on every request.
+			order := make([]int, 0, len(listenerByPort))
+			for _, entry := range profile.Listeners {
+				if _, ok := listenerByPort[entry.Port]; ok {
+					order = append(order, entry.Port)
+				}
+			}
+			controllerServer.SetListenerStats(func() []control.ListenerStats {
+				stats := make([]control.ListenerStats, 0, len(order))
+				for _, port := range order {
+					used, limit := listenerByPort[port].QuotaUsage()
+					stats = append(stats, control.ListenerStats{Port: port, Used: used, Limit: limit})
+				}
+				return stats
+			})
+		}
 		if err != nil {
 			return err
 		}

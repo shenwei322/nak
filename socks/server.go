@@ -364,6 +364,16 @@ func (s *Server) SetQuota(bytes int64) {
 	}
 }
 
+// QuotaUsage reports how much of this listener's budget has been spent. Both values
+// are zero when no quota is configured, which is also the default, so a caller can
+// report "no limit" without knowing the config.
+func (s *Server) QuotaUsage() (used int64, limit int64) {
+	if s.quota == nil {
+		return 0, 0
+	}
+	return s.quota.Used(), s.quota.limit
+}
+
 // limit wraps the client side when pacing or accounting is in play. Only the client
 // connection is wrapped, and both settings are shared by both directions, so one
 // bucket covers the whole relay rather than each copy independently.

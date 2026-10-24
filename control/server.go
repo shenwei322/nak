@@ -42,6 +42,9 @@ type Server struct {
 	}
 	startedAt time.Time
 	http      *http.Server
+	// listeners is optional. A controller built without it still serves every
+	// endpoint; only the per-listener quota view is absent.
+	listenerStats func() []ListenerStats
 }
 
 // NewServer returns a controller bound to the given manager. The caller owns
@@ -230,6 +233,20 @@ func (s *Server) handleConnections(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"connections": s.manager.Connections()})
 }
 
+// ListenerStats is one listener's quota view.
+type ListenerStats struct {
+	Port  int
+	Used  int64
+	Limit int64
+}
+
+// SetListenerStats lets the controller report per-listener quotas. It takes a function
+// rather than the listeners themselves so this package depends on nothing that can dial,
+// and so a test can answer /traffic without building a listener.
+func (s *Server) SetListenerStats(stats func() []ListenerStats) {
+	s.listenerStats = stats
+}
+
 // handleTraffic reports byte counters since start.
 func (s *Server) handleTraffic(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
@@ -237,10 +254,27 @@ func (s *Server) handleTraffic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	traffic := s.manager.Traffic()
-	writeJSON(w, map[string]any{
+	payload := map[string]any{
 		"up":   traffic.Up.Load(),
 		"down": traffic.Down.Load(),
-	})
+	}
+
+	// Ports are listed in ascending order so the response is stable; a map would make
+	// every poll produce a different body and defeat caching on the caller's side.
+	if s.listenerStats != nil {
+		stats := s.listenerStats()
+		usage := make([]map[string]any, 0, len(stats))
+		for _, entry := range stats {
+			usage = append(usage, map[string]any{
+				"port":  entry.Port,
+				"used":  entry.Used,
+				"limit": entry.Limit,
+			})
+		}
+		payload["listeners"] = usage
+	}
+
+	writeJSON(w, payload)
 }
 
 // handleMemory reports the Go runtime's view of the heap. It reads the same
