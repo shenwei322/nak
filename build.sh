@@ -1,21 +1,27 @@
 #!/bin/bash
 # Build the proxy kernel for the target host.
 #
-# The binary is built statically so it runs on the server without matching a
-# glibc version, and with -trimpath so the build is reproducible.
+# Two distributions share this script (ADR-010):
+#   ./build.sh            lite, the narrow kernel: ADR-001 scope, ~9.2 MB
+#   TAGS=full ./build.sh  full, lite plus REALITY, h2/grpc, Shadowsocks, ~11.0 MB
 #
-# Two feature sets exist because uTLS (REALITY, ClientHello fingerprints) and the
-# h2/grpc transports cost about 1.8 MB together, which is more than the size
-# budget allows. The default build stays at 9.2 MB; TAGS=full adds those features
-# and lands at 11.0 MB.
+# The binary is static and built with -trimpath so it runs on the server without
+# matching a glibc version and the build is reproducible.
 set -eu
 
 cd "$(dirname "$0")"
 
-OUTPUT="${1:-nak}"
 TARGET_OS="${TARGET_OS:-linux}"
 TARGET_ARCH="${TARGET_ARCH:-amd64}"
 TAGS="${TAGS:-}"
+
+if [ -n "$TAGS" ]; then
+  DEFAULT_OUTPUT="bin/nak-full"
+else
+  DEFAULT_OUTPUT="bin/nak"
+fi
+OUTPUT="${1:-$DEFAULT_OUTPUT}"
+mkdir -p "$(dirname "$OUTPUT")"
 
 TAG_FLAG=""
 if [ -n "$TAGS" ]; then
