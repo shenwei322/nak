@@ -40,7 +40,7 @@
 | 构建 | 二进制 | 能力 |
 | --- | --- | --- |
 | 默认 | 9.20 MB | vmess/vless/tuic/trojan/socks5/http，跑在 tcp、ws、httpupgrade |
-| `-tags full` | 11.48 MB | 再加 REALITY、客户端指纹、h2、grpc、shadowsocks |
+| `-tags full` | 11.49 MB | 再加 REALITY、客户端指纹、h2、grpc、shadowsocks |
 
 默认构建遇到 REALITY 节点会在载入时报错并跳过；遇到 `client-fingerprint` 或 `disable-sni` 只在首次出现时告警一次。指纹是伪装，缺了握手仍能完成；REALITY 缺了，服务端会直接拒绝。
 
@@ -208,7 +208,7 @@ Both kernels were measured on the same host (1.6 GB, Shanghai), which also runs 
 | Build | Binary | Capabilities |
 | --- | --- | --- |
 | default | 9.20 MB | vmess/vless/tuic/trojan/socks5/http over tcp, ws, httpupgrade |
-| `-tags full` | 11.48 MB | adds REALITY, client fingerprints, h2, grpc, shadowsocks |
+| `-tags full` | 11.49 MB | adds REALITY, client fingerprints, h2, grpc, shadowsocks |
 
 A REALITY node in the default build is refused at load time and skipped. A `client-fingerprint` or `disable-sni` node is warned about once: a fingerprint is disguise, so the handshake still completes without it, while a REALITY server rejects a ClientHello it did not seal.
 

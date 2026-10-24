@@ -43,7 +43,7 @@ ADR-001 把 TUN、DNS 拦截、UDP 中继、规则引擎、geo 数据库、进�
 | B1b | Shadowsocks 2022（`2022-blake3-*`） | 先评估 BLAKE3 依赖的体积代价；标的是 full 不超过 40 MB |
 | B2 | 规则引擎（domain / domain-suffix / domain-keyword / ip-cidr / geoip 静态表） | **已完成**（除 geoip）：命中规则走指定出站，DIRECT 走本机直连；有反例测试与端到端路由验证 |
 | B3 | UDP 中继（SOCKS5 UDP ASSOCIATE；协议内 UDP over stream） | **部分完成**：ASSOCIATE、socks5 上游、DIRECT 出口与 trojan 的协议内 UDP 已通；socks5 有真实往返测试，trojan 帧格式有逐字节测试；vless/vmess 的协议内 UDP 留给 B3b |
-| B4 | DNS（fake-ip / redir-host、DoH / DoT 上游） | 域名按 fake-ip 返回且可回解 |
+| B4 | DNS 解析与 fake-ip | **部分完成**：解析、缓存与 IP-CIDR 对域名的匹配已通（有单测与规则集成测试）；fake-ip 随 TUN 永久排除 |
 | B5 | 传输 xhttp / splithttp、quic | 各自与 httptest 或本地 quic 服务端互通 |
 | B6 | 协议 AnyTLS、Hysteria2、SSH | 各自与参考服务端互通 |
 | B7 | 订阅自动更新、Web 面板 | **完成**：定时拉取、校验、原子替换（lite 不动文件），以及只读面板 `/panel`（自包含 HTML，写操作仍要 secret）；热替换是刻意不做的 |
