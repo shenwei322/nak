@@ -41,7 +41,7 @@ func main() {
 	flag.Parse()
 
 	if *version {
-		fmt.Println("nak/1.0")
+		fmt.Println(control.Version)
 		return
 	}
 
@@ -51,7 +51,7 @@ func main() {
 	// bind the same ports.
 	if *configPath == "" {
 		path := defaultProfilePath()
-		if err := menu.Run(menu.Options{ConfigPath: path, Version: "nak/1.0"}); err != nil {
+		if err := menu.Run(menu.Options{ConfigPath: path, Version: control.Version}); err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			os.Exit(1)
 		}

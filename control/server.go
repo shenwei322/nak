@@ -260,9 +260,14 @@ func (s *Server) handleMemory(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// Version is what every surface reports: -version, the menu header and
+// GET /version. new-api reads it from the endpoint, so keeping it in one place
+// stops the three from drifting at release time.
+const Version = "nak/1.0"
+
 func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{
-		"version": "nak/1.0",
+		"version": Version,
 		"meta":    true,
 		"uptime":  int64(time.Since(s.startedAt).Seconds()),
 	})
