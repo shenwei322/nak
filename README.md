@@ -77,6 +77,27 @@ with no dialable members, and pinning a node expresses preference — failover s
 moves off it if it stops working, so a pinned dead node degrades a region instead
 of killing it.
 
+## Running
+
+Two modes, separated by whether a profile is named:
+
+```sh
+nak                      # interactive menu: edit ports, controller, secret
+nak -f /opt/nak/sub.yaml # serve, which is what the systemd unit does
+nak -version             # print the version
+```
+
+The split is deliberate. systemd always passes `-f`, so a stray `nak` typed by
+hand opens the menu instead of starting a second kernel that fails to bind the
+same ports. The menu refuses to run without a terminal rather than reading
+end-of-file from a pipe and spinning.
+
+Menu edits go through the parsed YAML tree, not through this kernel's own config
+struct, because a subscription profile carries rules, DNS, and keys the kernel
+never reads — round-tripping a partial struct would delete them. Every save writes
+a `.bak` beside the profile, and changing a listener port also renames its region
+group so the name and the bind port cannot disagree.
+
 ## Building
 
 ```sh

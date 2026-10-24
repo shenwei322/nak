@@ -29,19 +29,49 @@ import (
 	"github.com/shenwei322/nak/admin"
 	"github.com/shenwei322/nak/config"
 	"github.com/shenwei322/nak/control"
+	"github.com/shenwei322/nak/menu"
 	"github.com/shenwei322/nak/proxy"
 	"github.com/shenwei322/nak/region"
 	"github.com/shenwei322/nak/socks"
 )
 
 func main() {
-	configPath := flag.String("f", "sub.yaml", "path to the Clash-compatible profile")
+	configPath := flag.String("f", "", "path to the Clash-compatible profile")
+	version := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
+
+	if *version {
+		fmt.Println("nak/1.0")
+		return
+	}
+
+	// No -f means the user typed `nak` by hand, which is a request for the menu
+	// rather than for a daemon. systemd always passes -f, so the service path is
+	// unaffected and a stray `nak` can never start a second kernel that fails to
+	// bind the same ports.
+	if *configPath == "" {
+		path := defaultProfilePath()
+		if err := menu.Run(menu.Options{ConfigPath: path, Version: "nak/1.0"}); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
+		return
+	}
 
 	if err := run(*configPath); err != nil {
 		fmt.Fprintln(os.Stderr, "fatal:", err)
 		os.Exit(1)
 	}
+}
+
+// defaultProfilePath picks the profile the menu edits. The installed layout wins
+// so the menu on a deployed host edits the file systemd actually reads.
+func defaultProfilePath() string {
+	const installed = "/opt/nak/sub.yaml"
+	if _, err := os.Stat(installed); err == nil {
+		return installed
+	}
+	return "sub.yaml"
 }
 
 func run(configPath string) error {
