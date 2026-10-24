@@ -10,6 +10,11 @@ Two failures are possible and both are worth catching:
   means the table is lying about a capability;
 - a type is registered but no row mentions it, which means someone added a protocol and
   forgot the table, and the next reader will conclude it is not there.
+
+The other five tables have no code to compare against, so they get shape checks instead:
+every table has to keep the column count its header declares, and the last column of every
+row has to say something. The last column is where a gap explains itself, and a blank one
+turns a deliberate exclusion into something that looks like an oversight.
 """
 
 import os
@@ -77,6 +82,34 @@ def matrix_rows():
     return rows
 
 
+def table_shapes():
+    """Every markdown table in the file, as (section, header cells, [row cells])."""
+    with open(MATRIX, "r", encoding="utf-8") as handle:
+        lines = handle.read().splitlines()
+
+    tables = []
+    section = ""
+    current = None
+    for line in lines:
+        if line.startswith("## "):
+            section = line[3:].strip()
+            current = None
+            continue
+        if not line.startswith("|"):
+            current = None
+            continue
+
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if set(cells[0]) <= {"-"}:
+            continue
+        if current is None:
+            current = {"section": section, "header": cells, "rows": []}
+            tables.append(current)
+            continue
+        current["rows"].append(cells)
+    return tables
+
+
 def main():
     types = canonical(registered_types())
     rows = matrix_rows()
@@ -113,12 +146,39 @@ def main():
             "a reader would conclude the protocol is missing"
         )
 
+    # The remaining tables describe capabilities with no registry behind them. What can be
+    # checked mechanically is that they keep their shape and that no row leaves its
+    # explanation blank.
+    tables = table_shapes()
+    checked_rows = 0
+    for table in tables:
+        width = len(table["header"])
+        for cells in table["rows"]:
+            checked_rows += 1
+            if len(cells) != width:
+                failures.append(
+                    f"{table['section']} / {cells[0]}: {len(cells)} cells against a "
+                    f"{width}-column header"
+                )
+                continue
+            if not cells[-1]:
+                failures.append(
+                    f"{table['section']} / {cells[0]}: the last column is empty; a gap has to "
+                    "say why, or it reads as an oversight"
+                )
+
+    if len(tables) < 5:
+        failures.append(
+            f"only {len(tables)} tables parsed; the file lost a section or the format changed"
+        )
+
     if failures:
         for failure in failures:
             print(f"FAIL: {failure}")
         return 1
 
     print(f"PASS: {len(rows)} rows, {len(claimed)} supported types, all consistent with proxy.Build")
+    print(f"      {len(tables)} tables, {checked_rows} rows, every cell count and trailing note intact")
     print("registered: " + ", ".join(sorted(types)))
     return 0
 

@@ -76,7 +76,8 @@ python docs_check.py
 #   引用的 ADR 都有文件。改文档结构或加 ADR 必跑
 
 python matrix_check.py
-#   matrix_check.py 核对 功能差距矩阵 的协议列与 proxy.Build 的注册表是否一致；改协议必跑
+#   matrix_check.py 核对 功能差距矩阵：协议列与 proxy.Build 的注册表双向一致，且六张表
+#   列数对得上表头、每行最后一列非空（空白的差异读起来像疏漏而不是取舍）。改表必跑
 
 go build -tags full -o nak-full.exe . && python panel_check.py
 #   panel_check.py 起两个构建问 /panel：full 必须给页面且拒写，lite 必须回 501 并点名构建标签
