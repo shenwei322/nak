@@ -84,6 +84,7 @@ func NewServer(manager *region.Manager, registry *proxy.Registry, adminManager *
 	mux.HandleFunc("/nodes", server.handleNodes)
 	mux.HandleFunc("/nodes/select", server.handleSelectNode)
 	mux.HandleFunc("/regions/members", server.handleRegionMembers)
+	mux.HandleFunc("/panel", server.handlePanel)
 	mux.HandleFunc("/", server.handleRoot)
 
 	server.http = &http.Server{
