@@ -67,6 +67,10 @@ go build -o nak-test.exe . && python logformat_check.py
 python unit_check.py
 #   unit_check.py 核对 nak.service 的 ReadWritePaths 是否覆盖 profile 所在目录；改 unit 或改 override 路径必跑
 
+python docs_check.py
+#   docs_check.py 核对索引与磁盘一致：每个文档都在索引里、ADR 编号连续、首行标题对得上、
+#   引用的 ADR 都有文件。改文档结构或加 ADR 必跑
+
 python matrix_check.py
 #   matrix_check.py 核对 功能差距矩阵 的协议列与 proxy.Build 的注册表是否一致；改协议必跑
 
@@ -181,6 +185,9 @@ Each of these was a real way the menu could mislead or break a deployment:
 - **e2e 三脚本的二进制名是写死的**：`nak-test.exe`（仓库根部）、`bin/nak.exe`；改名脚本会静默找不到
 - **端口段**：region 监听 79xx、controller 独立；e2e 用 17901/17902/18080/1890x/19091，新测试避开现网端口
 - **`./build.sh` 产物 `./nak` 被 gitignore**（与 `*.exe` 一起），别把构建产物提交进来
+- **`/configs.listeners` 的大写 JSON 键是契约，不是疏漏**：`Endpoint` 结构体没有 tag，键是
+  `Region`/`Port`/`Address`，与 `/proxies` 的小写不一致。new-api 已按大写解析，改名等于让网关读不到端口。
+  改它要连 `contract_check.py`、`new-api对接契约.md` 与 new-api 一起改
 - **README.md 是对外门面**：改动行为后核对 README 的数字表与 Layout 表是否仍然属实
 
 ---
