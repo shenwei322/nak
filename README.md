@@ -22,10 +22,20 @@ from documentation.
 
 Binary size grew from 8.82 MB to 11.02 MB with the ADR-009 feature set: VMess,
 uTLS client fingerprints, REALITY, and the h2/gun transports. uTLS alone is
-1.44 MB because it forks all of `crypto/tls`; that is the cost of dialing the
-REALITY nodes modern subscriptions mostly ship. The RSS rows above were sampled
-on the previous build and must be re-measured on the target host before capacity
-planning.
+1.84 MB because it forks all of `crypto/tls`; that is the cost of dialing the
+REALITY nodes modern subscriptions mostly ship.
+
+The RSS rows above come from the deployment host and have not been re-sampled
+for this build. A same-profile A/B on Linux 6.18 (`/proc/<pid>/status` VmRSS,
+`testdata/e2e.yaml`) shows the delta the new code actually costs:
+
+| Build | Idle | 40 held connections |
+| --- | --- | --- |
+| `96f9f4a` (before ADR-009) | 8.14 MB | 8.35 MB |
+| this build | 8.8–9.1 MB | 9.08 MB |
+
+The absolute numbers are lower than the table above because that profile has two
+regions and no upstream traffic; only the difference is meaningful.
 
 Under sustained load the resident set stays bounded: four rounds of 40 connections
 (160 in total) moved RSS from 29.7 MB to 39.8 MB while the open-handle count held
