@@ -47,7 +47,7 @@ ADR-001 把 TUN、DNS 拦截、UDP 中继、规则引擎、geo 数据库、进�
 | B5 | 传输 xhttp / splithttp、quic | 各自与 httptest 或本地 quic 服务端互通 |
 | B6 | 协议 AnyTLS、Hysteria2、SSH | 各自与参考服务端互通 |
 | B7 | 订阅自动更新、Web 面板 | 定时拉取并热替换节点；面板可读写 |
-| B8 | 限速与配额 | 按 region 限速生效且可观测 |
+| B8 | 限速与配额 | **部分完成**：按监听器的 `rate-limit` 生效（上下行共用一个桶，有配速测试）；配额与按节点限速未做 |
 
 B3 与 B4 的顺序可换：UDP 中继不带 DNS 也能用，DNS 不带 UDP 只能走 TCP 上游。
 

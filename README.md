@@ -3,7 +3,7 @@
 <p>
   <a href="https://github.com/shenwei322/nak/releases/tag/v1.0.0"><img alt="release v1.0.0" src=".github/badges/release.svg"></a>
   <img alt="go 1.25.1" src=".github/badges/go.svg">
-  <img alt="binary 9.19 MB" src=".github/badges/binary.svg">
+  <img alt="binary 9.20 MB" src=".github/badges/binary.svg">
   <img alt="idle rss 19.6 MB" src=".github/badges/idle-rss.svg">
   <img alt="scope: TCP only" src=".github/badges/scope.svg">
   <img alt="license MIT" src=".github/badges/license.svg">
@@ -30,17 +30,17 @@
 
 | | nak | mihomo | 比值 |
 | --- | --- | --- | --- |
-| 二进制（linux/amd64） | 9.19 MB | 59.10 MB | 小 6.4 倍 |
+| 二进制（linux/amd64） | 9.20 MB | 59.10 MB | 小 6.4 倍 |
 | 空闲 RSS | 19.6 MB | 94.6 MB | 少 4.8 倍 |
 | 空闲线程 | 8 | 8 | 持平 |
 | 40 并发中继 | 29.7 MB | — | +10.1 MB |
 
-9.19 MB 是默认构建。ADR-009 补的能力里有两组重依赖：uTLS（REALITY 与 ClientHello 指纹，1.44 MB，因为它 fork 了整份 `crypto/tls`）和 h2/grpc 传输（0.40 MB，连同它拉进来的 `x/net/idna`）。两组合计 1.84 MB，超过 9.5 MB 门槛，因此挪到 `-tags full` 下按需编译：
+9.20 MB 是默认构建。ADR-009 补的能力里有两组重依赖：uTLS（REALITY 与 ClientHello 指纹，1.44 MB，因为它 fork 了整份 `crypto/tls`）和 h2/grpc 传输（0.40 MB，连同它拉进来的 `x/net/idna`）。两组合计 1.84 MB，超过 9.5 MB 门槛，因此挪到 `-tags full` 下按需编译：
 
 | 构建 | 二进制 | 能力 |
 | --- | --- | --- |
-| 默认 | 9.19 MB | vmess/vless/tuic/trojan/socks5/http，跑在 tcp、ws、httpupgrade |
-| `-tags full` | 11.10 MB | 再加 REALITY、客户端指纹、h2、grpc、shadowsocks |
+| 默认 | 9.20 MB | vmess/vless/tuic/trojan/socks5/http，跑在 tcp、ws、httpupgrade |
+| `-tags full` | 11.11 MB | 再加 REALITY、客户端指纹、h2、grpc、shadowsocks |
 
 默认构建遇到 REALITY 节点会在载入时报错并跳过；遇到 `client-fingerprint` 或 `disable-sni` 只在首次出现时告警一次。指纹是伪装，缺了握手仍能完成；REALITY 缺了，服务端会直接拒绝。
 
@@ -196,17 +196,17 @@ Both kernels were measured on the same host (1.6 GB, Shanghai), which also runs 
 
 | | nak | mihomo | ratio |
 | --- | --- | --- | --- |
-| Binary (linux/amd64) | 9.19 MB | 59.10 MB | 6.4× smaller |
+| Binary (linux/amd64) | 9.20 MB | 59.10 MB | 6.4× smaller |
 | Idle RSS | 19.6 MB | 94.6 MB | 4.8× less |
 | Threads idle | 8 | 8 | equal |
 | 40 concurrent relays | 29.7 MB | — | +10.1 MB |
 
-9.19 MB is the default build. Two of the capabilities ADR-009 added carry heavy dependencies: uTLS (REALITY and ClientHello fingerprints, 1.44 MB, because it forks all of `crypto/tls`) and the h2/grpc transports (0.40 MB, together with the `x/net/idna` they pull in). At 1.84 MB combined they overrun the 9.5 MB budget, so they move behind `-tags full`:
+9.20 MB is the default build. Two of the capabilities ADR-009 added carry heavy dependencies: uTLS (REALITY and ClientHello fingerprints, 1.44 MB, because it forks all of `crypto/tls`) and the h2/grpc transports (0.40 MB, together with the `x/net/idna` they pull in). At 1.84 MB combined they overrun the 9.5 MB budget, so they move behind `-tags full`:
 
 | Build | Binary | Capabilities |
 | --- | --- | --- |
-| default | 9.19 MB | vmess/vless/tuic/trojan/socks5/http over tcp, ws, httpupgrade |
-| `-tags full` | 11.10 MB | adds REALITY, client fingerprints, h2, grpc, shadowsocks |
+| default | 9.20 MB | vmess/vless/tuic/trojan/socks5/http over tcp, ws, httpupgrade |
+| `-tags full` | 11.11 MB | adds REALITY, client fingerprints, h2, grpc, shadowsocks |
 
 A REALITY node in the default build is refused at load time and skipped. A `client-fingerprint` or `disable-sni` node is warned about once: a fingerprint is disguise, so the handshake still completes without it, while a REALITY server rejects a ClientHello it did not seal.
 
