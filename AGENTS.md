@@ -61,6 +61,9 @@ go build -o nak-test.exe . && python e2e_check.py
 #   e2e_check.py 固定找仓库根部 nak-test.exe（Linux 上也用这个文件名，内容是 ELF 无妨）
 ./build.sh && python admin_e2e.py      # admin_e2e / contract_check 固定用 bin/nak.exe
 ./build.sh && python contract_check.py # 改了 /proxies 形状必跑；改端点形状必须同步改该脚本
+go build -tags full -o nak-full.exe . && python panel_check.py
+#   panel_check.py 起两个构建问 /panel：full 必须给页面且拒写，lite 必须回 501 并点名构建标签
+
 go build -tags full -o nak-full.exe . && python subscription_check.py
 #   subscription_check.py 用一个本地 HTTP 服务器喂 profile：full 必须替换并留 .bak，lite 必须不动
 
@@ -118,7 +121,7 @@ Each of these was a real way the menu could mislead or break a deployment:
 
 ### 内存纪律（本仓库的第一公约）
 
-数字是验收标准：二进制 9.20 MB（默认构建；`-tags full` 为 11.47 MB）、空闲 RSS 19.6 MB、40 并发中继 29.7 MB（对照 mihomo 59.1/94.6，同机 `/proc/<pid>/status` 口径）。systemd 的 `GOMEMLIMIT=48MiB`、`MemoryHigh=64M`、`MemoryMax=128M` 依据这组数字设定。**任何新功能/新依赖合入前同法重测**（`scripts/measure-local.py` / `measure-live.sh`），README 与 docs/nak-dev-docs/2-架构设计/内存足迹 的表同步更新。
+数字是验收标准：二进制 9.20 MB（默认构建；`-tags full` 为 11.48 MB）、空闲 RSS 19.6 MB、40 并发中继 29.7 MB（对照 mihomo 59.1/94.6，同机 `/proc/<pid>/status` 口径）。systemd 的 `GOMEMLIMIT=48MiB`、`MemoryHigh=64M`、`MemoryMax=128M` 依据这组数字设定。**任何新功能/新依赖合入前同法重测**（`scripts/measure-local.py` / `measure-live.sh`），README 与 docs/nak-dev-docs/2-架构设计/内存足迹 的表同步更新。
 
 ### Region 契约（ADR-002）
 

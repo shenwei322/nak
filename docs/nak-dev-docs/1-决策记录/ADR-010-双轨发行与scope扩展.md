@@ -46,7 +46,7 @@ ADR-001 把 TUN、DNS 拦截、UDP 中继、规则引擎、geo 数据库、进�
 | B4 | DNS（fake-ip / redir-host、DoH / DoT 上游） | 域名按 fake-ip 返回且可回解 |
 | B5 | 传输 xhttp / splithttp、quic | 各自与 httptest 或本地 quic 服务端互通 |
 | B6 | 协议 AnyTLS、Hysteria2、SSH | 各自与参考服务端互通 |
-| B7 | 订阅自动更新、Web 面板 | **前半完成**：定时拉取、校验、原子替换已通，含真实二进制端到端验证（lite 不动文件）；热替换与面板未做 |
+| B7 | 订阅自动更新、Web 面板 | **完成**：定时拉取、校验、原子替换（lite 不动文件），以及只读面板 `/panel`（自包含 HTML，写操作仍要 secret）；热替换是刻意不做的 |
 | B8 | 限速与配额 | **部分完成**：按监听器的 `rate-limit` 生效（上下行共用一个桶，有配速测试）；配额与按节点限速未做 |
 
 B3 与 B4 的顺序可换：UDP 中继不带 DNS 也能用，DNS 不带 UDP 只能走 TCP 上游。
