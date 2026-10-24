@@ -32,6 +32,7 @@
 | --- | --- | --- | --- |
 | 二进制（linux/amd64） | 9.20 MB | 59.10 MB | 小 6.4 倍 |
 | 空闲 RSS | 19.6 MB | 94.6 MB | 少 4.8 倍 |
+| 空闲 RSS（开发机复测，WorkingSet 口径） | 11.9 / 12.7 MB（lite / full） | — | — |
 | 空闲线程 | 8 | 8 | 持平 |
 | 40 并发中继 | 29.7 MB | — | +10.1 MB |
 
@@ -200,6 +201,7 @@ Both kernels were measured on the same host (1.6 GB, Shanghai), which also runs 
 | --- | --- | --- | --- |
 | Binary (linux/amd64) | 9.20 MB | 59.10 MB | 6.4× smaller |
 | Idle RSS | 19.6 MB | 94.6 MB | 4.8× less |
+| Idle RSS (dev host, WorkingSet) | 11.9 / 12.7 MB (lite / full) | — | — |
 | Threads idle | 8 | 8 | equal |
 | 40 concurrent relays | 29.7 MB | — | +10.1 MB |
 
