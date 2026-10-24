@@ -29,19 +29,29 @@
 
 | | nak | mihomo | 比值 |
 | --- | --- | --- | --- |
-| 二进制（linux/amd64） | 11.02 MB | 59.10 MB | 小 5.4 倍 |
+| 二进制（linux/amd64） | 9.18 MB | 59.10 MB | 小 6.4 倍 |
 | 空闲 RSS | 19.6 MB | 94.6 MB | 少 4.8 倍 |
 | 空闲线程 | 8 | 8 | 持平 |
 | 40 并发中继 | 29.7 MB | — | +10.1 MB |
 
-二进制从 8.82 MB 涨到 11.02 MB，是 ADR-009 的能力补全：VMess、uTLS 客户端指纹、REALITY、h2/gun 传输。其中 uTLS 单项 1.84 MB，因为它 fork 了整份 `crypto/tls`——这是拨通现代订阅里 REALITY 节点的代价。
+9.18 MB 是默认构建。ADR-009 补的能力里有两组重依赖：uTLS（REALITY 与 ClientHello 指纹，1.44 MB，因为它 fork 了整份 `crypto/tls`）和 h2/grpc 传输（0.40 MB，连同它拉进来的 `x/net/idna`）。两组合计 1.84 MB，超过 9.5 MB 门槛，因此挪到 `-tags full` 下按需编译：
 
-上表的 RSS 两行来自部署机，尚未针对本版重采。同机同 profile 的 A/B（Linux 6.18，`/proc/<pid>/status` 的 VmRSS，`testdata/e2e.yaml`）给出了新代码的真实增量：
-
-| 构建 | 空闲 | 40 连接保持 |
+| 构建 | 二进制 | 能力 |
 | --- | --- | --- |
-| `96f9f4a`（ADR-009 之前） | 8.14 MB | 8.35 MB |
-| 本版 | 8.8–9.1 MB | 9.08 MB |
+| 默认 | 9.18 MB | vmess/vless/tuic/trojan/socks5/http，跑在 tcp、ws、httpupgrade |
+| `-tags full` | 11.02 MB | 再加 REALITY、客户端指纹、h2、grpc |
+
+默认构建遇到 REALITY 节点会在载入时报错并跳过；遇到 `client-fingerprint` 或 `disable-sni` 只在首次出现时告警一次。指纹是伪装，缺了握手仍能完成；REALITY 缺了，服务端会直接拒绝。
+
+上表的 RSS 两行来自部署机，尚未针对本版重采。同机同 profile 的 A/B（Linux 6.18，`/proc/<pid>/status` 的 VmRSS，`testdata/e2e.yaml`）给出的是二进制变化对应的增量：
+
+| 构建 | 空闲 RSS |
+| --- | --- |
+| `96f9f4a`（ADR-009 之前） | 8.14 MB |
+| 默认 | 8.99 MB |
+| `-tags full` | 9.48 MB |
+
+40 连接保持的读数沿用 8.35 MB / 9.08 MB 那两次，本次只重采了空闲列。
 
 绝对值低于上表，是因为该 profile 只有两个 region 且没有上游流量；有意义的只有差值。
 
@@ -59,7 +69,7 @@ TUN、DNS 拦截、UDP 中继、规则引擎、geo 数据库、进程匹配，�
 | --- | --- |
 | `main.go` | 载入 profile、构建 registry、为每个 region 开监听 |
 | `config/` | profile 解析与校验 |
-| `proxy/` | 每协议一个拨号器：`vmess`、`vless`、`tuic`、`trojan`、`socks5`、`http`，可跑在 tcp、ws、grpc、h2 或 httpupgrade 之上 |
+| `proxy/` | 每协议一个拨号器：`vmess`、`vless`、`tuic`、`trojan`、`socks5`、`http`；传输 tcp、ws、httpupgrade 在默认构建里，h2 与 grpc 在 `-tags full` 里 |
 | `region/` | region 分组、健康检查、故障转移选择 |
 | `socks/` | 入站 SOCKS5，每 region 一个 |
 | `admin/` | 运维编辑：增删节点、钉住节点，并持久化 |
@@ -119,8 +129,14 @@ nak -version             # 打印版本
 ### 🧪 构建与测试
 
 ```sh
-./build.sh                                   # 本机平台，产物进 ./bin
+./build.sh                                   # 默认构建，9.2 MB
+TAGS=full ./build.sh                         # 带 REALITY、指纹、h2、grpc，11.0 MB
 TARGET_OS=linux TARGET_ARCH=amd64 ./build.sh  # 交叉编译
+```
+
+```sh
+go test ./...            # 默认构建
+go test -tags full ./...  # full 构建
 ```
 
 ```sh
@@ -162,19 +178,29 @@ Both kernels were measured on the same host (1.6 GB, Shanghai), which also runs 
 
 | | nak | mihomo | ratio |
 | --- | --- | --- | --- |
-| Binary (linux/amd64) | 11.02 MB | 59.10 MB | 5.4× smaller |
+| Binary (linux/amd64) | 9.18 MB | 59.10 MB | 6.4× smaller |
 | Idle RSS | 19.6 MB | 94.6 MB | 4.8× less |
 | Threads idle | 8 | 8 | equal |
 | 40 concurrent relays | 29.7 MB | — | +10.1 MB |
 
-The binary grew from 8.82 MB to 11.02 MB with the ADR-009 feature set: VMess, uTLS client fingerprints, REALITY, and the h2/gun transports. uTLS alone is 1.84 MB because it forks all of `crypto/tls` — the price of dialling the REALITY nodes modern subscriptions mostly ship.
+9.18 MB is the default build. Two of the capabilities ADR-009 added carry heavy dependencies: uTLS (REALITY and ClientHello fingerprints, 1.44 MB, because it forks all of `crypto/tls`) and the h2/grpc transports (0.40 MB, together with the `x/net/idna` they pull in). At 1.84 MB combined they overrun the 9.5 MB budget, so they move behind `-tags full`:
 
-The RSS rows above come from the deployment host and have not been re-sampled for this build. A same-profile A/B on Linux 6.18 (`/proc/<pid>/status` VmRSS, `testdata/e2e.yaml`) shows what the new code actually costs:
-
-| Build | Idle | 40 held connections |
+| Build | Binary | Capabilities |
 | --- | --- | --- |
-| `96f9f4a` (before ADR-009) | 8.14 MB | 8.35 MB |
-| this build | 8.8–9.1 MB | 9.08 MB |
+| default | 9.18 MB | vmess/vless/tuic/trojan/socks5/http over tcp, ws, httpupgrade |
+| `-tags full` | 11.02 MB | adds REALITY, client fingerprints, h2, grpc |
+
+A REALITY node in the default build is refused at load time and skipped. A `client-fingerprint` or `disable-sni` node is warned about once: a fingerprint is disguise, so the handshake still completes without it, while a REALITY server rejects a ClientHello it did not seal.
+
+The RSS rows above come from the deployment host and have not been re-sampled for this build. A same-profile A/B on Linux 6.18 (`/proc/<pid>/status` VmRSS, `testdata/e2e.yaml`) shows what the binary change costs:
+
+| Build | Idle RSS |
+| --- | --- |
+| `96f9f4a` (before ADR-009) | 8.14 MB |
+| default | 8.99 MB |
+| `-tags full` | 9.48 MB |
+
+The 40-connection readings still come from the earlier pair, 8.35 MB / 9.08 MB; only the idle column was re-sampled here.
 
 The absolute numbers are lower than the table above because that profile has two regions and no upstream traffic; only the difference is meaningful.
 
@@ -192,7 +218,7 @@ TUN, DNS interception, UDP relay, a rule engine, a geo database, and process mat
 | --- | --- |
 | `main.go` | Loads the profile, builds the registry, opens one listener per region |
 | `config/` | Profile parsing and validation |
-| `proxy/` | One dialer per node protocol: `vmess`, `vless`, `tuic`, `trojan`, `socks5`, `http`, over tcp, ws, grpc, h2 or httpupgrade |
+| `proxy/` | One dialer per node protocol: `vmess`, `vless`, `tuic`, `trojan`, `socks5`, `http`; transports tcp, ws and httpupgrade ship by default, h2 and grpc behind `-tags full` |
 | `region/` | Region groups, health checking, failover selection |
 | `socks/` | Inbound SOCKS5 server, one per region |
 | `admin/` | Operator edits: add, remove, and pin nodes, with persistence |
@@ -252,8 +278,14 @@ Menu edits go through the parsed YAML tree, not through this kernel's own config
 ### 🧪 Building and testing
 
 ```sh
-./build.sh                                   # host platform, into ./bin
+./build.sh                                   # default build, 9.2 MB
+TAGS=full ./build.sh                         # adds REALITY, fingerprints, h2, grpc at 11.0 MB
 TARGET_OS=linux TARGET_ARCH=amd64 ./build.sh  # cross-compile
+```
+
+```sh
+go test ./...            # default build
+go test -tags full ./...  # full build
 ```
 
 ```sh

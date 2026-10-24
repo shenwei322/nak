@@ -16,9 +16,10 @@
    首字母大写，与 `/proxies` 的小写风格不一致。new-api 已按现状解析，改动属于
    契约变更，须连 `contract_check.py` 一起改（见 3-API规范/new-api对接契约）。
 
-3. **在 Linux 上复测 ADR-009 的 RSS**（P1）
-   ADR-009 的功能补全只在本机（Windows）与交叉编译产物上验过体积（9.02 → 11.02 MB），
-   空闲 RSS 与 40 并发 RSS 未在 Linux 复测。合入部署前须按
+3. **在部署机上复测 ADR-009 的 RSS**（P1）
+   体积已定稿：linux/amd64 交叉编译产物实测默认 9.18 MB、`-tags full` 11.02 MB。
+   RSS 已在本机 WSL2 Linux 6.18 复采（基线 8.14 / 默认 8.99 / full 9.48 MB 空闲），
+   但部署机口径（1.6 GB 主机、真实上游流量）仍未重采。合入部署前按
    `2-架构设计/内存足迹.md` 的口径跑 `scripts/measure-live.sh`，把数字写回该文档与
    README 的 footprint 表。
 
