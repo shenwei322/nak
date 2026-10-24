@@ -110,6 +110,8 @@ func run(configPath string) error {
 	// idle region costs nothing on a memory-constrained host.
 	regions.StartHealthChecks(ctx)
 
+	startSubscriptionRefresh(ctx, profile, configPath, logger)
+
 	// Rate limits are keyed by the listener's declared port, because ADR-002 makes
 	// that port authoritative and a group name's port only a hint.
 	rateLimits := map[int]float64{}

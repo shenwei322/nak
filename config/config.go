@@ -38,6 +38,10 @@ type Profile struct {
 	GlobalClientFingerprint string       `yaml:"global-client-fingerprint"`
 	// Rules are Clash rule lines, kept in file order because the first match wins.
 	Rules []string `yaml:"rules"`
+	// Subscription records where this profile came from and how often to fetch it
+	// again. It is nak's own section: a Clash profile has nowhere to state its own
+	// source, and a kernel that cannot refresh its node list needs a human to do it.
+	Subscription Subscription `yaml:"subscription"`
 }
 
 // ProxyEntry is one outbound node. Only the fields this kernel can dial are
@@ -224,6 +228,15 @@ type ProxyGroup struct {
 	// Lazy is a pointer so "unset" and "explicitly false" stay distinguishable:
 	// unset keeps the ADR-006 behaviour of not polling an idle region.
 	Lazy *bool `yaml:"lazy"`
+}
+
+// Subscription is where the profile came from and how often to ask for it again.
+// An interval of zero or less leaves refreshing off, which is the right default:
+// a profile that does not name an interval should not be polled behind its
+// operator's back.
+type Subscription struct {
+	URL      string `yaml:"url"`
+	Interval int    `yaml:"interval"`
 }
 
 // Listener is an inbound SOCKS listener bound to one group.
