@@ -48,6 +48,10 @@ type shadowsocksDialer struct {
 }
 
 func newShadowsocksDialer(entry config.ProxyEntry) (Dialer, error) {
+	if isShadowsocks2022(entry.Cipher) {
+		return newShadowsocks2022Dialer(entry)
+	}
+
 	method := strings.ToLower(strings.TrimSpace(entry.Cipher))
 	if method == "" {
 		method = "aes-256-gcm"
