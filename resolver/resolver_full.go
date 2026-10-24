@@ -43,6 +43,15 @@ type Resolver struct {
 // own configuration, which is the right default: a kernel that hard-codes a public
 // resolver behaves differently from the machine it runs on.
 func New(servers []string) *Resolver {
+	// A DoH endpoint is a different transport, not a different address, so it is
+	// chosen before the plain-DNS path is built.
+	if len(servers) > 0 && isDoH(servers[0]) {
+		return &Resolver{
+			lookup: dohLookup(servers[0]),
+			cache:  make(map[string]entry),
+		}
+	}
+
 	client := &net.Resolver{PreferGo: true}
 	if len(servers) > 0 {
 		client = &net.Resolver{
