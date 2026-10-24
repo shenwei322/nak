@@ -17,11 +17,17 @@
    契约变更，须连 `contract_check.py` 一起改（见 3-API规范/new-api对接契约）。
 
 3. **在部署机上复测 ADR-009 的 RSS**（P1）
-   体积已定稿：linux/amd64 交叉编译产物实测默认 9.18 MB、`-tags full` 11.02 MB。
+   体积已定稿：linux/amd64 交叉编译产物实测默认 9.18 MB、`-tags full` 11.04 MB。
    RSS 已在本机 WSL2 Linux 6.18 复采（基线 8.14 / 默认 8.99 / full 9.48 MB 空闲），
    但部署机口径（1.6 GB 主机、真实上游流量）仍未重采。合入部署前按
    `2-架构设计/内存足迹.md` 的口径跑 `scripts/measure-live.sh`，把数字写回该文档与
    README 的 footprint 表。
+
+4. **ADR-010 的 B2–B8 批次**（P2）
+   B1（Shadowsocks 经典 AEAD）已完成。剩余顺序与判据见
+   `1-决策记录/ADR-010-双轨发行与scope扩展.md` 的分批路线表：B1b 需要先评估 BLAKE3
+   依赖体积，B2 规则引擎与 B3 UDP 中继是补齐数据面的下一批。每批合入前测 full 体积，
+   超过 40 MB 就停下评估。
 
 ## 已归档
 

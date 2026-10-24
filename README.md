@@ -40,7 +40,7 @@
 | 构建 | 二进制 | 能力 |
 | --- | --- | --- |
 | 默认 | 9.18 MB | vmess/vless/tuic/trojan/socks5/http，跑在 tcp、ws、httpupgrade |
-| `-tags full` | 11.02 MB | 再加 REALITY、客户端指纹、h2、grpc |
+| `-tags full` | 11.04 MB | 再加 REALITY、客户端指纹、h2、grpc、shadowsocks |
 
 默认构建遇到 REALITY 节点会在载入时报错并跳过；遇到 `client-fingerprint` 或 `disable-sni` 只在首次出现时告警一次。指纹是伪装，缺了握手仍能完成；REALITY 缺了，服务端会直接拒绝。
 
@@ -60,9 +60,22 @@
 
 任何加宽 scope 的功能，都该拿这组数字衡量，因为数字本身就是目的。
 
-### 🚫 明确不做的事
+### 🚫 lite 不做的事
 
-TUN、DNS 拦截、UDP 中继、规则引擎、geo 数据库、进程匹配，全部不存在。这份省略正是内存差距的全部原因，不是疏漏。部署需要其中任何一项，用 mihomo。
+TUN、DNS 拦截、UDP 中继、规则引擎、geo 数据库、进程匹配在 `nak` 里全部不存在——这份省略正是内存差距的全部原因，不是疏漏。完整版按 ADR-010 的批次逐个补齐其中大部分；TUN 与进程匹配仍然明确不做，因为部署形态是服务端出站代理，入站永远是 SOCKS5，那两项解决的是本机透明代理问题。
+
+### 🧭 两个发行版
+
+同一个代码库，两个构建（ADR-010）：
+
+| | `nak`（默认） | `nak-full`（`TAGS=full`） |
+| --- | --- | --- |
+| scope | 窄内核，ADR-001 原样 | 按批次补齐 |
+| 协议 | vmess、vless、tuic、trojan、socks5、http | 再加 shadowsocks（后续批次继续） |
+| 传输与 TLS | tcp、ws、httpupgrade | 再加 h2、grpc、REALITY、ClientHello 指纹 |
+| 门槛 | ≤9.5 MB，空闲 ≤22 MB | ≤40 MB，空闲 ≤80 MB |
+
+lite 的窄 scope 是永久的，不是「暂时不做」：新功能只进 full。理由是体积——把 UDP 中继、规则引擎、DNS 与订阅一起塞进一个二进制，按主流实现估算会推到 25–40 MB，那时它就不再是这个项目了。差距清单见 [`2-架构设计/与主流内核的能力对比.md`](docs/nak-dev-docs/2-架构设计/与主流内核的能力对比.md)。
 
 ### 📁 目录
 
@@ -70,7 +83,7 @@ TUN、DNS 拦截、UDP 中继、规则引擎、geo 数据库、进程匹配，�
 | --- | --- |
 | `main.go` | 载入 profile、构建 registry、为每个 region 开监听 |
 | `config/` | profile 解析与校验 |
-| `proxy/` | 每协议一个拨号器：`vmess`、`vless`、`tuic`、`trojan`、`socks5`、`http`；传输 tcp、ws、httpupgrade 在默认构建里，h2 与 grpc 在 `-tags full` 里 |
+| `proxy/` | 每协议一个拨号器：`vmess`、`vless`、`tuic`、`trojan`、`socks5`、`http`；传输 tcp、ws、httpupgrade 在默认构建里，h2、grpc 与 `shadowsocks` 在 `-tags full` 里 |
 | `region/` | region 分组、健康检查、故障转移选择 |
 | `socks/` | 入站 SOCKS5，每 region 一个 |
 | `admin/` | 运维编辑：增删节点、钉住节点，并持久化 |
@@ -189,7 +202,7 @@ Both kernels were measured on the same host (1.6 GB, Shanghai), which also runs 
 | Build | Binary | Capabilities |
 | --- | --- | --- |
 | default | 9.18 MB | vmess/vless/tuic/trojan/socks5/http over tcp, ws, httpupgrade |
-| `-tags full` | 11.02 MB | adds REALITY, client fingerprints, h2, grpc |
+| `-tags full` | 11.04 MB | adds REALITY, client fingerprints, h2, grpc, shadowsocks |
 
 A REALITY node in the default build is refused at load time and skipped. A `client-fingerprint` or `disable-sni` node is warned about once: a fingerprint is disguise, so the handshake still completes without it, while a REALITY server rejects a ClientHello it did not seal.
 
@@ -209,9 +222,22 @@ Under sustained load the resident set stays bounded: four rounds of 40 connectio
 
 Adding a feature that widens the scope should be weighed against these numbers, because the numbers are the point.
 
-### 🚫 What it deliberately does not do
+### 🚫 What lite does not do
 
-TUN, DNS interception, UDP relay, a rule engine, a geo database, and process matching are all absent. That omission is the entire reason for the memory difference, not an oversight. If a deployment needs any of them, use mihomo.
+TUN, DNS interception, UDP relay, a rule engine, a geo database, and process matching are all absent from `nak` — that omission is the entire reason for the memory difference, not an oversight. The full build closes most of that gap batch by batch per ADR-010; TUN and process matching stay out, because the deployment shape is a server-side egress proxy whose inbound is always SOCKS5, and those two solve a local transparent-proxy problem instead.
+
+### 🧭 Two distributions
+
+One code base, two builds (ADR-010):
+
+| | `nak` (default) | `nak-full` (`TAGS=full`) |
+| --- | --- | --- |
+| Scope | the narrow kernel, ADR-001 unchanged | fills in batch by batch |
+| Protocols | vmess, vless, tuic, trojan, socks5, http | adds shadowsocks (more to come) |
+| Transports and TLS | tcp, ws, httpupgrade | adds h2, grpc, REALITY, ClientHello fingerprints |
+| Budget | ≤9.5 MB, ≤22 MB idle | ≤40 MB, ≤80 MB idle |
+
+The narrow scope is permanent for lite, not deferred: new capabilities only land in full. The reason is size — UDP relay, a rule engine, DNS and subscription updates together would push a single binary to 25–40 MB by the mainstream implementations, and at that point it stops being this project. The gap list is in [`2-架构设计/与主流内核的能力对比.md`](docs/nak-dev-docs/2-架构设计/与主流内核的能力对比.md).
 
 ### 📁 Layout
 
@@ -219,7 +245,7 @@ TUN, DNS interception, UDP relay, a rule engine, a geo database, and process mat
 | --- | --- |
 | `main.go` | Loads the profile, builds the registry, opens one listener per region |
 | `config/` | Profile parsing and validation |
-| `proxy/` | One dialer per node protocol: `vmess`, `vless`, `tuic`, `trojan`, `socks5`, `http`; transports tcp, ws and httpupgrade ship by default, h2 and grpc behind `-tags full` |
+| `proxy/` | One dialer per node protocol: `vmess`, `vless`, `tuic`, `trojan`, `socks5`, `http`; transports tcp, ws and httpupgrade ship by default, h2, grpc and `shadowsocks` behind `-tags full` |
 | `region/` | Region groups, health checking, failover selection |
 | `socks/` | Inbound SOCKS5 server, one per region |
 | `admin/` | Operator edits: add, remove, and pin nodes, with persistence |
