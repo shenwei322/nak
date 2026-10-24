@@ -80,7 +80,8 @@ go build -tags full -o nak-full.exe . && python subscription_check.py
 #   subscription_check.py 用一个本地 HTTP 服务器喂 profile：full 必须替换并留 .bak，lite 必须不动
 
 python scripts/stress_check.py nak-test.exe && python scripts/stress_check.py nak-full.exe
-#   stress_check.py 打四轮共 160 连接，断言轮间漂移 < 0.5 MB 且不超 MemoryMax；改内存行为必跑
+#   stress_check.py 默认四轮共 160 连接；带参数可打稳态（如 10 100 = 一千条）。
+#   断言：最后三轮的每轮增量都超阈值才算泄漏（收敛的堆不是泄漏）、goroutine 不增长、不超 MemoryMax
 
 go build -tags full -o nak-full.exe . && python rules_check.py
 #   rules_check.py 对两个构建各跑一次：full 按规则改道、lite 忽略规则；缺 nak-full.exe 会报缺

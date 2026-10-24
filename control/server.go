@@ -292,6 +292,11 @@ func (s *Server) handleMemory(w http.ResponseWriter, r *http.Request) {
 		"heap_sys":   stats.HeapSys,
 		"sys":        stats.Sys,
 		"num_gc":     stats.NumGC,
+		// Goroutines are the leak that RSS hides: a goroutine parked forever costs two
+		// kilobytes of stack plus whatever it closed over, and it never shows up as a
+		// growing heap. One number here answers "did the last thousand connections
+		// leave anything behind" without attaching a profiler.
+		"goroutines": runtime.NumGoroutine(),
 	})
 }
 

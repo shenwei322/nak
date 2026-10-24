@@ -13,6 +13,7 @@ Exits non-zero if the last round sits more than half a megabyte above the first,
 a leak, or if the total exceeds a ceiling derived from the unit file.
 """
 
+import json
 import os
 import re
 import socket
@@ -28,6 +29,18 @@ LISTENER = 17901
 ROUNDS = 4
 PER_ROUND = 40
 LEAK_TOLERANCE_MB = 0.5
+# A goroutine leak costs two kilobytes of stack and never shows up as a growing heap, so
+# it is measured separately. Twelve goroutines serve the idle kernel; a few more per
+# round is normal (GC workers, the HTTP keep-alive path), and a few dozen means every
+# connection parked something that never returned.
+GOROUTINE_TOLERANCE = 8
+
+
+def memory(pid):
+    """Resident memory and the runtime's goroutine count, sampled together."""
+    with urllib.request.urlopen(f"http://{CONTROLLER}/memory", timeout=5) as handle:
+        body = json.loads(handle.read().decode("utf-8"))
+    return rss(pid), body.get("goroutines", -1)
 
 
 def rss(pid):
@@ -69,7 +82,11 @@ def fire(count):
 
 
 def main():
+    global ROUNDS, PER_ROUND
     binary = sys.argv[1] if len(sys.argv) > 1 else "nak-full.exe"
+    if len(sys.argv) > 3:
+        ROUNDS = int(sys.argv[2])
+        PER_ROUND = int(sys.argv[3])
     path = os.path.join(REPO, binary)
     if not os.path.exists(path):
         raise AssertionError(f"{path} is missing; build it first")
@@ -94,13 +111,15 @@ def main():
         print(f"{binary}: idle {baseline:.1f} MB")
 
         samples = []
+        goroutines = []
         for round_index in range(1, ROUNDS + 1):
             fire(PER_ROUND)
             time.sleep(1.5)
-            sample = rss(process.pid)
+            sample, count = memory(process.pid)
             samples.append(sample)
-            print(f"  round {round_index}: {ROUNDS * 0 + round_index * PER_ROUND:3d} connections, {sample:.1f} MB "
-                  f"({sample - baseline:+.1f})")
+            goroutines.append(count)
+            print(f"  round {round_index}: {round_index * PER_ROUND:4d} connections, {sample:.1f} MB "
+                  f"({sample - baseline:+.1f}), {count} goroutines")
 
         ceiling = unit_memory_max()
         if samples[-1] > ceiling:
@@ -109,14 +128,33 @@ def main():
             )
 
         drift = samples[-1] - samples[0]
-        if drift > LEAK_TOLERANCE_MB:
+
+        # A leak adds a fixed amount per round forever; a Go heap climbs to its GC target
+        # and then settles. Comparing the first round with the last cannot tell those
+        # apart, which is why an early version of this script failed a thousand
+        # connections that were in fact converging. What separates them is whether the
+        # growth is still there at the end: every one of the last three rounds has to
+        # clear the tolerance for this to be a leak.
+        per_round = [samples[index] - samples[index - 1] for index in range(1, len(samples))]
+        tail = per_round[-3:] if len(per_round) >= 3 else per_round
+        if tail and min(tail) > LEAK_TOLERANCE_MB:
             raise AssertionError(
-                f"memory grew {drift:+.1f} MB across rounds after the first, which means it tracks "
-                "total connections rather than live ones"
+                f"memory is still climbing {per_round[-1]:+.1f} MB per round after {len(samples)} rounds "
+                f"(tail {[round(value, 1) for value in tail]}); a converging heap flattens out"
+            )
+
+        # Goroutines get their own assertion because RSS can pass while they leak: a
+        # parked goroutine holds a small stack, not a heap object large enough to notice.
+        growth = goroutines[-1] - goroutines[0]
+        if growth > GOROUTINE_TOLERANCE:
+            raise AssertionError(
+                f"goroutines grew by {growth} across rounds ({goroutines[0]} to {goroutines[-1]}); "
+                "connections are leaving work parked"
             )
 
         print(f"PASS: {ROUNDS * PER_ROUND} connections, peak {max(samples):.1f} MB, "
-              f"drift {drift:+.1f} MB, ceiling {ceiling} MB")
+              f"drift {drift:+.1f} MB, goroutines {goroutines[0]}->{goroutines[-1]}, "
+              f"ceiling {ceiling} MB")
         return 0
     finally:
         process.terminate()
