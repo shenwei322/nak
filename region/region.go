@@ -232,7 +232,7 @@ func (m *Manager) RegionByTarget(target string) (*Region, bool) {
 // then stops at the first node that can actually carry datagrams: a node that only
 // speaks stream protocols is skipped with a named reason instead of accepting the
 // association and dropping every packet.
-func (m *Manager) AcquireUDP(ctx context.Context, region *Region) (proxy.UDPConn, string, error) {
+func (m *Manager) AcquireUDP(ctx context.Context, region *Region, address string) (proxy.UDPConn, string, error) {
 	region.membersMu.RLock()
 	members := append([]string(nil), region.Members...)
 	region.membersMu.RUnlock()
@@ -263,6 +263,21 @@ func (m *Manager) AcquireUDP(ctx context.Context, region *Region) (proxy.UDPConn
 		if !ok {
 			continue
 		}
+		// vless binds the destination into its request header, so it needs the
+		// per-target form; socks5 and trojan name the destination in every datagram
+		// and use the plain form.
+		if targetDialer, ok := dialer.(proxy.UDPDialerTo); ok {
+			attemptCtx, cancel := context.WithTimeout(ctx, attemptBudget)
+			conn, err := targetDialer.DialUDPTo(attemptCtx, address)
+			cancel()
+			if err != nil {
+				lastErr = err
+				continue
+			}
+			region.active.Store(int32(index))
+			return conn, member, nil
+		}
+
 		udpDialer, ok := dialer.(proxy.UDPDialer)
 		if !ok {
 			lastErr = fmt.Errorf("node %q cannot carry UDP", member)

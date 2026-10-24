@@ -158,7 +158,7 @@ func (u *udpSession) connFor(target string) proxy.UDPConn {
 			u.server.logger.Warn("udp associate: unknown region", "target", label)
 			return nil
 		}
-		conn, _, err = u.server.manager.AcquireUDP(context.Background(), bound)
+		conn, _, err = u.server.manager.AcquireUDP(context.Background(), bound, target)
 	}
 	if err != nil {
 		u.server.logger.Warn("udp associate: no datagram path", "target", target, "error", err)

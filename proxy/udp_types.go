@@ -26,6 +26,14 @@ type UDPDialer interface {
 	DialUDP(ctx context.Context) (UDPConn, error)
 }
 
+// UDPDialerTo is the per-target form. vless carries the destination in its request
+// header rather than in each datagram, so a packet tunnel is bound to one target
+// and cannot be reused for another. socks5 and trojan implement the plain
+// UDPDialer instead, where every datagram names its own destination.
+type UDPDialerTo interface {
+	DialUDPTo(ctx context.Context, address string) (UDPConn, error)
+}
+
 // UDPPacketOverhead is the room a SOCKS5 datagram header can need: three reserved
 // and fragment bytes, one address type, one length byte plus a full domain, and two
 // port bytes. Callers size reply buffers by this so nothing is truncated silently.
