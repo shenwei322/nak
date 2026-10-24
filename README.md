@@ -40,7 +40,7 @@
 | 构建 | 二进制 | 能力 |
 | --- | --- | --- |
 | 默认 | 9.19 MB | vmess/vless/tuic/trojan/socks5/http，跑在 tcp、ws、httpupgrade |
-| `-tags full` | 11.06 MB | 再加 REALITY、客户端指纹、h2、grpc、shadowsocks |
+| `-tags full` | 11.09 MB | 再加 REALITY、客户端指纹、h2、grpc、shadowsocks |
 
 默认构建遇到 REALITY 节点会在载入时报错并跳过；遇到 `client-fingerprint` 或 `disable-sni` 只在首次出现时告警一次。指纹是伪装，缺了握手仍能完成；REALITY 缺了，服务端会直接拒绝。
 
@@ -77,7 +77,9 @@ TUN、DNS 拦截、UDP 中继、规则引擎、geo 数据库、进程匹配在 `
 
 lite 的窄 scope 是永久的，不是「暂时不做」：新功能只进 full。理由是体积——把 UDP 中继、规则引擎、DNS 与订阅一起塞进一个二进制，按主流实现估算会推到 25–40 MB，那时它就不再是这个项目了。差距清单见 [`2-架构设计/与主流内核的能力对比.md`](docs/nak-dev-docs/2-架构设计/与主流内核的能力对比.md)。
 
-`full` 目前已有 Shadowsocks 出站（B1）与规则引擎（B2）。规则支持 `DOMAIN`、`DOMAIN-SUFFIX`、`DOMAIN-KEYWORD`、`IP-CIDR`、`IP-CIDR6`、`MATCH`；目标可写 region 短标签（`JP`）或组名（`region-JP-7902`），也可写 `DIRECT` 让内核本机直连。`GEOIP`、`GEOSITE`、`RULE-SET`、`SCRIPT` 会被跳过并在启动日志里逐条列出——它们需要本内核不携带的数据库或脚本宿主。lite 解析同一份 `rules:` 但不应用，启动时告警一次。
+`full` 目前已有 Shadowsocks 出站（B1）、规则引擎（B2），以及 UDP 中继的前半（B3）。规则支持 `DOMAIN`、`DOMAIN-SUFFIX`、`DOMAIN-KEYWORD`、`IP-CIDR`、`IP-CIDR6`、`MATCH`；目标可写 region 短标签（`JP`）或组名（`region-JP-7902`），也可写 `DIRECT` 让内核本机直连。`GEOIP`、`GEOSITE`、`RULE-SET`、`SCRIPT` 会被跳过并在启动日志里逐条列出——它们需要本内核不携带的数据库或脚本宿主。lite 解析同一份 `rules:` 但不应用，启动时告警一次。
+
+UDP 覆盖到哪一步要说清楚：SOCKS5 `UDP ASSOCIATE` 已通，出口可以是 socks5 节点的 UDP 中继，也可以是 `DIRECT` 本机直连，规则同样参与选路。vless、vmess、trojan 的协议内 UDP 还没做，走这些节点发 UDP 会失败并在日志里点名原因，而不是把包吞掉。lite 对 `UDP ASSOCIATE` 直接回 `0x07`（command not supported）。
 
 ### 📁 目录
 
@@ -204,7 +206,7 @@ Both kernels were measured on the same host (1.6 GB, Shanghai), which also runs 
 | Build | Binary | Capabilities |
 | --- | --- | --- |
 | default | 9.19 MB | vmess/vless/tuic/trojan/socks5/http over tcp, ws, httpupgrade |
-| `-tags full` | 11.06 MB | adds REALITY, client fingerprints, h2, grpc, shadowsocks |
+| `-tags full` | 11.09 MB | adds REALITY, client fingerprints, h2, grpc, shadowsocks |
 
 A REALITY node in the default build is refused at load time and skipped. A `client-fingerprint` or `disable-sni` node is warned about once: a fingerprint is disguise, so the handshake still completes without it, while a REALITY server rejects a ClientHello it did not seal.
 
@@ -241,7 +243,9 @@ One code base, two builds (ADR-010):
 
 The narrow scope is permanent for lite, not deferred: new capabilities only land in full. The reason is size — UDP relay, a rule engine, DNS and subscription updates together would push a single binary to 25–40 MB by the mainstream implementations, and at that point it stops being this project. The gap list is in [`2-架构设计/与主流内核的能力对比.md`](docs/nak-dev-docs/2-架构设计/与主流内核的能力对比.md).
 
-`full` carries Shadowsocks (B1) and the rule engine (B2) so far. Rules accept `DOMAIN`, `DOMAIN-SUFFIX`, `DOMAIN-KEYWORD`, `IP-CIDR`, `IP-CIDR6` and `MATCH`; a target may be a region label (`JP`), a group name (`region-JP-7902`), or `DIRECT` to dial from this host. `GEOIP`, `GEOSITE`, `RULE-SET` and `SCRIPT` are skipped and listed line by line at startup, because they need a database or script host this kernel does not carry. lite parses the same `rules:` key and applies none of it, warning once at startup.
+`full` carries Shadowsocks (B1), the rule engine (B2) and the first half of UDP relay (B3). Rules accept `DOMAIN`, `DOMAIN-SUFFIX`, `DOMAIN-KEYWORD`, `IP-CIDR`, `IP-CIDR6` and `MATCH`; a target may be a region label (`JP`), a group name (`region-JP-7902`), or `DIRECT` to dial from this host. `GEOIP`, `GEOSITE`, `RULE-SET` and `SCRIPT` are skipped and listed line by line at startup, because they need a database or script host this kernel does not carry. lite parses the same `rules:` key and applies none of it, warning once at startup.
+
+How far UDP actually goes: SOCKS5 `UDP ASSOCIATE` works, and the exit can be a socks5 node's datagram relay or `DIRECT` from this host, with rules taking part in the choice. Datagrams inside vless, vmess and trojan are not implemented yet, so sending UDP through those nodes fails with a named reason in the log rather than swallowing packets. lite answers `UDP ASSOCIATE` with `0x07`, command not supported.
 
 ### 📁 Layout
 

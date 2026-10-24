@@ -17,7 +17,7 @@
    契约变更，须连 `contract_check.py` 一起改（见 3-API规范/new-api对接契约）。
 
 3. **在部署机上复测 ADR-009 的 RSS**（P1）
-   体积已定稿：linux/amd64 交叉编译产物实测默认 9.19 MB、`-tags full` 11.06 MB。
+   体积已定稿：linux/amd64 交叉编译产物实测默认 9.19 MB、`-tags full` 11.09 MB。
    RSS 已在本机 WSL2 Linux 6.18 复采（基线 8.14 / 默认 8.99 / full 9.48 MB 空闲），
    但部署机口径（1.6 GB 主机、真实上游流量）仍未重采。合入部署前按
    `2-架构设计/内存足迹.md` 的口径跑 `scripts/measure-live.sh`，把数字写回该文档与

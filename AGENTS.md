@@ -14,7 +14,7 @@
 
 1. **你必须理解你的代码。** 无法解释的改动不要提交。
 2. **默认最小改动。** 不顺手重构、不格式化无关文件、不改公共 API。
-3. **Scope 是硬边界。** TUN、DNS 拦截、UDP 中继、规则引擎、geo 数据库、进程匹配按设计不存在；加宽 scope 必须先开 ADR 并同机重测内存，不是顺手加上。
+3. **Scope 是硬边界。** lite 构建里 TUN、DNS 拦截、UDP 中继、规则引擎、geo 数据库、进程匹配按设计不存在；加宽 scope 必须先开 ADR 并同机重测内存，不是顺手加上。full 构建能承载哪些能力由 ADR-010 的批次表决定，不是由「差不多能做」决定。
 4. **注释默认不写。** 只解释代码本身表达不了的约束。
 5. **提交信息只写工程事实**：标题、根因、方案、验证、风险、refs。
 6. **不得声称运行过未运行的命令。** 测试结果必须来自真实执行。
@@ -35,7 +35,7 @@ nak — Narrow AI Kernel。窄代理内核：每个出口 region 一个独立 SO
 | `config/` | Clash 兼容 profile 的**子集**解析；未读的键不解析 |
 | `proxy/` | 每协议一个拨号器：vless / tuic / trojan / socks5 / http；ws 传输；QUIC |
 | `region/` | region 分组、懒健康检查、故障转移、Acquire/Release |
-| `socks/` | 入站 SOCKS5：仅 CONNECT、无认证 |
+| `socks/` | 入站 SOCKS5：CONNECT、无认证；full 构建另有 UDP ASSOCIATE |
 | `admin/` | 运维编辑 + override 持久化；两条不变量的执行者 |
 | `control/` | HTTP 控制端点（读免鉴权 / 写带 Bearer secret） |
 | `menu/` | 交互菜单：经 yaml.Node 树回写 profile |
@@ -115,7 +115,7 @@ Each of these was a real way the menu could mislead or break a deployment:
 
 ### 内存纪律（本仓库的第一公约）
 
-数字是验收标准：二进制 9.19 MB（默认构建；`-tags full` 为 11.06 MB）、空闲 RSS 19.6 MB、40 并发中继 29.7 MB（对照 mihomo 59.1/94.6，同机 `/proc/<pid>/status` 口径）。systemd 的 `GOMEMLIMIT=48MiB`、`MemoryHigh=64M`、`MemoryMax=128M` 依据这组数字设定。**任何新功能/新依赖合入前同法重测**（`scripts/measure-local.py` / `measure-live.sh`），README 与 docs/nak-dev-docs/2-架构设计/内存足迹 的表同步更新。
+数字是验收标准：二进制 9.19 MB（默认构建；`-tags full` 为 11.09 MB）、空闲 RSS 19.6 MB、40 并发中继 29.7 MB（对照 mihomo 59.1/94.6，同机 `/proc/<pid>/status` 口径）。systemd 的 `GOMEMLIMIT=48MiB`、`MemoryHigh=64M`、`MemoryMax=128M` 依据这组数字设定。**任何新功能/新依赖合入前同法重测**（`scripts/measure-local.py` / `measure-live.sh`），README 与 docs/nak-dev-docs/2-架构设计/内存足迹 的表同步更新。
 
 ### Region 契约（ADR-002）
 
