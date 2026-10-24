@@ -33,21 +33,22 @@ goroutine 12 → 12。数字已写进内存足迹与 README。原描述保留如
    `2-架构设计/内存足迹.md` 的口径跑 `scripts/measure-live.sh`，把数字写回该文档与
    README 的 footprint 表。
 
-4. **ADR-010 的 B2–B8 批次**（P2）
-   B1（Shadowsocks 经典 AEAD）已完成。剩余顺序与判据见
-   `1-决策记录/ADR-010-双轨发行与scope扩展.md` 的分批路线表：B1b 需要先评估 BLAKE3
-   依赖体积，B2 规则引擎与 B3 UDP 中继是补齐数据面的下一批。每批合入前测 full 体积，
-   超过 40 MB 就停下评估。
+4. **ADR-010 的剩余批次**（P2）—— B1 / B1b / B2 / B3 / B4 / B6 / B7 / B8 已完成，
+   批次表见 `1-决策记录/ADR-010-双轨发行与scope扩展.md`。剩余两项都卡在没有可验证的对端：
+   B5（xhttp / 原生 QUIC 传输）需要一个能验证拆分语义的服务端；B6 的 Hysteria2 需要真实服务端。
+   每批合入前测 full 体积，超过 40 MB 就停下评估；当前 12.53 MB。
 
-## 已归档
+5. **quota 已能观测**（P2，已完成记录）—— `/traffic` 返回 `listeners` 数组，每项 `port` / `used` /
+   `limit`。lister 没有配额时 `limit` 为 0；控制器没接上监听器信息时该键整个不出现而不是给 null。
 
-- **`tolerance` 的去留**（2026-10-24）：已在 `region.sweep` 实现容差（当前节点在最快者
-  + tolerance 内则保持），同时消费 `lazy` 并补上 `select`/`fallback`/`load-balance`
-  三种组类型。见 ADR-009。
-- 菜单六缺陷见 `1-决策记录/VERIFICATION_LOG-菜单六缺陷探测修复.md`。
+6. **AnyTLS 未做：库的 module path 与仓库路径不一致**（P2）——
+   `go get github.com/anytls/anytls-go@v0.0.13` 报 `module declares its path as: anytls`，
+   而 `anytls` 不是合法模块路径（首段要有小数点）。可以用 `replace` 绕过，但一个连自己模块路径
+   都没对齐的库，其握手实现的可信度要打折。自己按 `docs/protocol.md` 实现则没有可验证的对方。
+   留待有真实 AnyTLS 服务端时再做。
 
-## 维护规则
+7. **VMess 仍然没有一次成功握手**（P2）。Trojan 已补：`proxy/trojan_handshake_test.go` 起一个
+   按规范解析请求头的 TLS 服务端，跑通 hash、地址编码与中继，错密码会断流。VMess 没补的原因是没有
+   可用的第三方服务端——`sing-vmess` 只导出低层 reader/writer，`sing-trojan` 仓库不存在，
+   自己写一个只能验证自洽。矩阵的「验证」列把 VMess 标成「单元」就是为了让这一点可见。
 
-- 一条待办 = 可执行的一个动作 + 验收方式；
-- 完成后移入「已归档」并链到闭环记录，不直接删除；
-- 新增长期取舍类决定（tolerance 类）先开 ADR 草案再挂待办。
