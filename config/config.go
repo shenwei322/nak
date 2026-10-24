@@ -233,6 +233,11 @@ type Listener struct {
 	Port   int    `yaml:"port"`
 	Listen string `yaml:"listen"`
 	Proxy  string `yaml:"proxy"`
+	// RateLimit caps this listener's throughput, written as a number with an
+	// optional K, M or G suffix and read as bytes per second. It is an extension,
+	// not a Clash key: the upstream profiles do not carry a per-listener budget,
+	// and inventing a default would throttle traffic nobody asked to throttle.
+	RateLimit string `yaml:"rate-limit"`
 }
 
 // Settings holds the process-level options the kernel honors.

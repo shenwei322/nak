@@ -31,6 +31,9 @@ type Server struct {
 	// it, a peer that vanishes while the other stays silent leaks a goroutine and
 	// two sockets.
 	idleTimeout time.Duration
+	// rateLimit is nil unless the listener declares a rate-limit, so the default
+	// path costs one nil check per connection rather than a timer per read.
+	rateLimit *Limiter
 	// router is nil in the lite build and in every test that does not install one,
 	// so the relay's default path stays a single nil check.
 	router Router
@@ -155,7 +158,7 @@ func (s *Server) handle(conn net.Conn) {
 	defer s.manager.FinishConnection(slot)
 
 	s.logger.Debug("forwarding", "region", region.Name, "node", node, "destination", address)
-	relayWithIdleTimeout(conn, upstream, s.idleTimeout, s.manager.Traffic())
+	relayWithIdleTimeout(s.limit(conn), upstream, s.idleTimeout, s.manager.Traffic())
 }
 
 // routeFor resolves the region for a destination. It sits outside handle so the
@@ -202,7 +205,7 @@ func (s *Server) forwardDirect(conn net.Conn, address string) {
 	defer s.manager.FinishConnection(slot)
 
 	s.logger.Debug("forwarding direct", "destination", address)
-	relayWithIdleTimeout(conn, upstream, s.idleTimeout, s.manager.Traffic())
+	relayWithIdleTimeout(s.limit(conn), upstream, s.idleTimeout, s.manager.Traffic())
 }
 
 const (
@@ -328,6 +331,24 @@ func relay(client net.Conn, upstream net.Conn) {
 // other stays silent. Without a bound, the read on the silent side never returns,
 // so io.Copy blocks forever and every such connection leaks a goroutine plus two
 // sockets until the process is restarted.
+// SetRateLimit budgets this listener's throughput in bytes per second. Zero
+// leaves it unlimited, which is what a profile without rate-limit gets.
+func (s *Server) SetRateLimit(bytesPerSecond float64) {
+	if bytesPerSecond > 0 {
+		s.rateLimit = NewLimiter(bytesPerSecond)
+	}
+}
+
+// limit wraps the client side when a budget exists. Only the client connection is
+// wrapped, and the limiter is shared by both directions, so one bucket covers the
+// whole relay rather than each copy independently.
+func (s *Server) limit(conn net.Conn) net.Conn {
+	if s.rateLimit == nil {
+		return conn
+	}
+	return newLimitedConn(conn, s.rateLimit)
+}
+
 func relayWithIdleTimeout(client net.Conn, upstream net.Conn, idle time.Duration, traffic *region.Traffic) {
 	var waitGroup sync.WaitGroup
 	waitGroup.Go(func() {

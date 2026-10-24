@@ -110,11 +110,29 @@ func run(configPath string) error {
 	// idle region costs nothing on a memory-constrained host.
 	regions.StartHealthChecks(ctx)
 
+	// Rate limits are keyed by the listener's declared port, because ADR-002 makes
+	// that port authoritative and a group name's port only a hint.
+	rateLimits := map[int]float64{}
+	for _, entry := range profile.Listeners {
+		if entry.RateLimit == "" {
+			continue
+		}
+		rate, parseErr := socks.ParseRateLimit(entry.RateLimit)
+		if parseErr != nil {
+			return fmt.Errorf("listener %q: %w", entry.Name, parseErr)
+		}
+		rateLimits[entry.Port] = rate
+	}
+
 	var listeners []*socks.Server
 	for _, endpoint := range regions.Endpoints() {
 		server := socks.NewServer(endpoint, regions, logger, settings.IdleTimeout)
 		if router != nil {
 			server.SetRouter(router)
+		}
+		if rate, ok := rateLimits[endpoint.Port]; ok {
+			server.SetRateLimit(rate)
+			logger.Warn("listener rate limit applied", "region", endpoint.Region, "bytes_per_second", rate)
 		}
 		listener, err := net.Listen("tcp", endpoint.Address)
 		if err != nil {
