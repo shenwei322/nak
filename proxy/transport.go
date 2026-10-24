@@ -8,10 +8,13 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/net/http2"
 
 	"github.com/shenwei322/nak/config"
 )
@@ -52,10 +55,78 @@ func dialPlain(ctx context.Context, entry config.ProxyEntry, tlsClient *nodeTLS)
 	return conn, nil
 }
 
-// dialH2 opens an HTTP/2 CONNECT stream, which is the transport sing-box calls
-// h2. The stream is the request body.
+// dialH2 opens an HTTP/2 stream, which is the transport sing-box calls h2. The
+// request body is the writable half and the response body the readable one.
 func dialH2(ctx context.Context, entry config.ProxyEntry, tlsClient *nodeTLS) (net.Conn, error) {
-	return nil, fmt.Errorf("h2 disabled in experiment")
+	base, err := dialTLSStream(ctx, entry, tlsClient)
+	if err != nil {
+		return nil, err
+	}
+
+	clientConn, err := newHTTP2ClientConn(base)
+	if err != nil {
+		base.Close()
+		return nil, err
+	}
+
+	host := requestHost(entry, tlsClient)
+	bodyReader, bodyWriter := io.Pipe()
+	request := &http.Request{
+		Method: http.MethodPost,
+		URL: &url.URL{
+			Scheme: "https",
+			Host:   host,
+			Path:   entry.H2Path(),
+		},
+		Host:   host,
+		Header: http.Header{"Content-Type": []string{"application/octet-stream"}},
+		Body:   bodyReader,
+	}
+
+	response, err := clientConn.RoundTrip(request)
+	if err != nil {
+		bodyWriter.Close()
+		clientConn.Close()
+		return nil, fmt.Errorf("h2 connect: %w", err)
+	}
+	if response.StatusCode != http.StatusOK {
+		bodyWriter.Close()
+		response.Body.Close()
+		clientConn.Close()
+		return nil, fmt.Errorf("h2 refused with status %d", response.StatusCode)
+	}
+
+	return &streamConn{
+		reader: response.Body,
+		writer: bodyWriter,
+		closeFn: func() error {
+			bodyWriter.Close()
+			response.Body.Close()
+			return clientConn.Close()
+		},
+	}, nil
+}
+
+// newHTTP2ClientConn upgrades an established TLS connection to HTTP/2. The
+// handshake already negotiated h2 through ALPN, so this cannot fall back.
+func newHTTP2ClientConn(base net.Conn) (*http2.ClientConn, error) {
+	transport := &http2.Transport{}
+	clientConn, err := transport.NewClientConn(base)
+	if err != nil {
+		return nil, fmt.Errorf("h2 client conn: %w", err)
+	}
+	return clientConn, nil
+}
+
+// requestHost is the authority the HTTP-based transports address. It follows the
+// SNI override so a CDN-fronted node routes on the name, not the dial address.
+func requestHost(entry config.ProxyEntry, tlsClient *nodeTLS) string {
+	if tlsClient != nil {
+		if name := tlsClient.serverName(); name != "" {
+			return name
+		}
+	}
+	return entry.Server
 }
 
 // dialHTTPUpgrade opens a stream with an HTTP/1.1 Upgrade request, which is the
@@ -113,7 +184,57 @@ const gunMaxFrame = 32 * 1024
 // gun. Only the one unary method is needed, so the HTTP/2 frames are written here
 // instead of pulling in the gRPC runtime.
 func dialGun(ctx context.Context, entry config.ProxyEntry, tlsClient *nodeTLS) (net.Conn, error) {
-	return nil, fmt.Errorf("gun disabled in experiment")
+	base, err := dialTLSStream(ctx, entry, tlsClient)
+	if err != nil {
+		return nil, err
+	}
+
+	clientConn, err := newHTTP2ClientConn(base)
+	if err != nil {
+		base.Close()
+		return nil, err
+	}
+
+	host := requestHost(entry, tlsClient)
+	path := "/" + entry.GrpcServiceName() + "/Tun"
+	bodyReader, bodyWriter := io.Pipe()
+	request := &http.Request{
+		Method: http.MethodPost,
+		URL: &url.URL{
+			Scheme: "https",
+			Host:   host,
+			Path:   path,
+		},
+		Host: host,
+		Header: http.Header{
+			"Content-Type": []string{"application/grpc"},
+			"Te":           []string{"trailers"},
+		},
+		Body: bodyReader,
+	}
+
+	response, err := clientConn.RoundTrip(request)
+	if err != nil {
+		bodyWriter.Close()
+		clientConn.Close()
+		return nil, fmt.Errorf("gun connect: %w", err)
+	}
+	if response.StatusCode != http.StatusOK {
+		bodyWriter.Close()
+		response.Body.Close()
+		clientConn.Close()
+		return nil, fmt.Errorf("gun refused with status %d", response.StatusCode)
+	}
+
+	return &gunConn{
+		body:   response.Body,
+		writer: bodyWriter,
+		closeFn: func() error {
+			bodyWriter.Close()
+			response.Body.Close()
+			return clientConn.Close()
+		},
+	}, nil
 }
 
 // dialTLSStream opens the TCP stream and applies TLS. Every HTTP-based transport

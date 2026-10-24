@@ -39,7 +39,7 @@ func newNodeTLS(entry config.ProxyEntry) (*nodeTLS, error) {
 	serverName := strings.TrimSpace(entry.TLSServerName())
 	nextProtos := entry.ALPN
 	if len(nextProtos) == 0 {
-		if entry.UsesH2() {
+		if entry.UsesH2() || entry.UsesGrpc() {
 			nextProtos = []string{"h2"}
 		} else {
 			nextProtos = []string{"http/1.1"}
