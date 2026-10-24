@@ -13,6 +13,7 @@ package admin
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -168,7 +169,7 @@ func (m *Manager) Save() error {
 
 	temporary := m.path + ".tmp"
 	if err := os.WriteFile(temporary, payload, 0o600); err != nil {
-		return fmt.Errorf("write override: %w", err)
+		return fmt.Errorf("write override %s: %w%s", m.path, err, writeHint(err))
 	}
 	return os.Rename(temporary, m.path)
 }
@@ -380,3 +381,15 @@ func (discardLogger) Warn(string, ...any)  {}
 func (discardLogger) Debug(string, ...any) {}
 
 func nowUnix() int64 { return time.Now().Unix() }
+
+// writeHint turns the one failure an operator will actually hit into something
+// actionable. Under the shipped unit the filesystem is read-only apart from the
+// profile's directory, so a permission error here almost always means ReadWritePaths
+// does not cover it — a fact that is invisible from "permission denied" alone, and the
+// UI that triggered this write has already told the operator it saved.
+func writeHint(err error) string {
+	if errors.Is(err, fs.ErrPermission) {
+		return " (the service unit keeps the filesystem read-only; check that ReadWritePaths in nak.service covers this directory)"
+	}
+	return ""
+}

@@ -24,12 +24,17 @@ Environment=GODEBUG=madvdontneed=1
 # leaving room for a runaway.
 Environment=GOMEMLIMIT=48MiB
 
-# The kernel only forwards TCP. It needs no writable state, so the whole
-# filesystem is read-only apart from a private temp dir.
+# The kernel forwards TCP and keeps no state of its own, but ADR-004 makes the
+# operator's edits part of the profile's directory: the override file lives beside the
+# profile so that whichever process writes it and whichever reads it agree on where it
+# is. With ProtectSystem=strict and no exception, every controller write endpoint fails
+# at the filesystem and the operator sees a saved-looking UI over a write that never
+# happened. ReadWritePaths opens exactly that directory and nothing else.
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=yes
+ReadWritePaths=/opt/nak
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
