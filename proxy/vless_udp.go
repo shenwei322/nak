@@ -32,6 +32,17 @@ func (d *vlessDialer) DialUDPTo(ctx context.Context, address string) (UDPConn, e
 		return nil, fmt.Errorf("vless udp dial: %w", err)
 	}
 
+	// The library writes the request header on the first Write and drops that call's
+	// payload: it sets the written count without writing the bytes. Spending one empty
+	// datagram here consumes that write, so the caller's first real packet is not
+	// silently lost. Without this, every tunnel loses exactly one datagram, which a
+	// request/response protocol turns into a hang rather than an error.
+	if _, err := conn.Write(nil); err != nil {
+		conn.Close()
+		transport.Close()
+		return nil, fmt.Errorf("vless udp handshake: %w", err)
+	}
+
 	// Same reasoning as the stream path: a slow first packet is not a dead node
 	// once the tunnel exists.
 	_ = transport.SetDeadline(handshakeDeadline(ctx))
