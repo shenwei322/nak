@@ -109,6 +109,14 @@ jobs:
           python3 scripts/stress_check.py nak-test.exe 4 40
           python3 scripts/stress_check.py nak-full.exe 4 40
 
+      # stress_check's connections are refused, so it never holds a forwarding buffer. This
+      # is the only step that measures what a relaying kernel costs, which is the number
+      # GOMEMLIMIT has to cover.
+      - name: memory under relay
+        run: |
+          python3 scripts/relay_check.py nak-test.exe 4 40
+          python3 scripts/relay_check.py nak-full.exe 4 40
+
       # Memory is the first convention in this repository, so the ceiling is enforced
       # here rather than only written down.
       - name: memory ceiling

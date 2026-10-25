@@ -111,8 +111,60 @@ def check_stress_verdicts():
     return failures
 
 
+def check_relay_verdicts():
+    """Exercise the relay check's two decisions without starting a kernel or an upstream.
+
+    relay_check.py is the only measurement that holds forwarding buffers open, so it is the
+    one that can answer what GOMEMLIMIT has to cover. Its verdicts were wrong in the first
+    version: comparing round one against round four during the ramp compares 40 live
+    connections against 160, and reports a leak on correct behaviour. The ramp peak and the
+    steady drift are separate decisions and are tested separately.
+    """
+    import importlib.util
+    path = os.path.join(os.path.dirname(MEASURE), "relay_check.py")
+    spec = importlib.util.spec_from_file_location("relay_check", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    failures = []
+
+    def expect(label, samples, steady, ceiling, should_fail):
+        found, _, _ = module.relay_verdicts(samples, steady, ceiling)
+        if bool(found) != should_fail:
+            failures.append(f"relay verdict {label}: got {found!r}, expected "
+                            f"{'a failure' if should_fail else 'no failure'}")
+
+    # A ramp that climbs while concurrency rises is correct: 40 to 160 connections holding
+    # buffers has to cost more. Only the ceiling may reject it.
+    expect("ramp growing under the ceiling", [12.4, 13.0, 13.6, 14.3], [14.3, 14.3, 14.3, 14.3],
+           128, False)
+
+    # The same ramp with no steady phase would previously have been judged on
+    # samples[-1] - samples[0]. Confirm that shape is still rejected when the ceiling is
+    # crossed, so the ceiling is not silently dead.
+    expect("ramp crossing the ceiling", [12.4, 13.0, 13.6, 130.0], [130.0, 130.0], 128, True)
+
+    # A steady phase that climbs at fixed concurrency is the leak.
+    expect("steady drift", [14.3, 14.3, 14.3, 14.3], [14.3, 15.6, 16.9, 18.2], 128, True)
+
+    # Exactly at the tolerance must pass: the comparison is "greater than".
+    expect("exactly at the drift tolerance",
+           [14.3], [14.3, 14.3 + module.LEAK_TOLERANCE_MB], 128, False)
+
+    # Just over must fail.
+    expect("just over the drift tolerance",
+           [14.3], [14.3, 14.3 + module.LEAK_TOLERANCE_MB + 0.01], 128, True)
+
+    # A single steady sample has no drift to measure and must not be treated as a leak.
+    expect("one steady sample", [14.3], [14.3], 128, False)
+    expect("no steady samples", [14.3], [], 128, False)
+
+    return failures
+
+
 def main():
     failures = []
+    failures.extend(check_relay_verdicts())
     module = load_module()
 
     # 1. The parser reads the field the deployment numbers use.
@@ -176,7 +228,7 @@ def main():
 
     print(f"PASS: /proc parsing, platform dispatch ({module.RESIDENT_LABEL}), "
           f"3 labelled readings, overridable profile and port, "
-          f"13 stress verdicts")
+          f"13 stress verdicts, 7 relay verdicts")
     return 0
 
 

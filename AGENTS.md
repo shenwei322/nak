@@ -110,7 +110,14 @@ python scripts/measure-local.py nak-test.exe && python scripts/measure-local.py 
 
 python scripts/stress_check.py nak-test.exe && python scripts/stress_check.py nak-full.exe
 #   stress_check.py 默认四轮共 160 连接；带参数可打稳态（如 10 100 = 一千条）。
-#   断言：最后三轮的每轮增量都超阈值才算泄漏（收敛的堆不是泄漏）、goroutine 不增长、不超 MemoryMax
+#   断言：最后三轮的每轮增量都超阈值才算泄漏（收敛的堆不是泄漏）、goroutine 不增长、不超 MemoryMax。
+#   注意：它的连接是被**拒绝**的（上游 stand-in 不运行），所以量的是每连接固定开销，不含转发缓冲
+
+python scripts/relay_check.py nak-test.exe && python scripts/relay_check.py nak-full.exe
+#   relay_check.py 起一个本地 SOCKS5 echo 上游，让连接真正转发并保持打开，分两段测：
+#   爬坡段记录峰值（这是 MemoryMax 必须覆盖的数字），稳态段固定连接数再跑四轮（这里涨了
+#   才是泄漏——爬坡时并发在涨，拿第一轮比最后一轮会把正常行为判成泄漏）。
+#   这是唯一测到转发缓冲的脚本，stress_check 的拒绝连接测不到
 
 go build -tags full -o nak-full.exe . && python rules_check.py
 #   rules_check.py 对两个构建各跑一次：full 按规则改道、lite 忽略规则；缺 nak-full.exe 会报缺

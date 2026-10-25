@@ -19,9 +19,16 @@ Environment=GODEBUG=madvdontneed=1
 
 # A soft ceiling rather than only a hard one: the collector works harder as the
 # heap approaches it, so steady-state RSS stays near the working set instead of
-# growing to the memory limit and being killed there. 48 MiB sits above the
-# measured 39.8 MiB peak under 160 connections, leaving room for a burst without
-# leaving room for a runaway.
+# growing to the memory limit and being killed there.
+#
+# 48 MiB sits above both numbers that exist for it: 39.8 MiB, the peak on the
+# deployment host under 160 relayed connections (lite, real subscription and
+# upstreams), and 15.5 MiB, the peak measured by scripts/relay_check.py for the
+# full build against a local echo upstream. The deployment figure is the binding
+# one; the local figure is lower because a loopback echo has no TLS, no cipher and
+# no remote buffer. Neither build has ever been measured relaying to real upstreams
+# on the deployment host, and full is what a single-machine replacement deployment
+# would run — treat 39.8 MiB as a lite number until that measurement exists.
 Environment=GOMEMLIMIT=48MiB
 
 # The kernel forwards TCP and keeps no state of its own, but ADR-004 makes the
