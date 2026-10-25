@@ -116,12 +116,21 @@ def main():
     # one table cover for its absence from the other, which is exactly the drift this is
     # meant to catch.
     for language, pattern in [
-        ("zh", r"\| 构建 \| 二进制 \| 能力 \|(.*?)\n\n"),
-        ("en", r"\| Build \| Binary \| Capabilities \|(.*?)\n\n"),
+        ("zh", r"\| 构建 \| 二进制（linux/amd64） \| 能力 \|(.*?)\n\n"),
+        ("en", r"\| Build \| Binary \(linux/amd64\) \| Capabilities \|(.*?)\n\n"),
     ]:
         found = re.findall(pattern, readme, re.S)
         if len(found) != 1:
-            failures.append(f"{language}: expected one build table, found {len(found)}")
+            # Distinguish "the table is gone" from "the header was reworded": the second
+            # looks identical to this check but means the regex, not the README, is stale.
+            # Any row starting with the table's first cell, whatever the other cells say.
+            marker = "| 构建 |" if language == "zh" else "| Build |"
+            seen = [line for line in readme.splitlines()
+                    if line.strip().startswith(marker) and "---" not in line]
+            failures.append(
+                f"{language}: expected one build table, found {len(found)}"
+                + (f"; the header now reads {seen[0].strip()!r}, so this check's pattern is stale"
+                   if seen else ""))
             continue
         for name in sorted(registered_types()):
             if name not in found[0]:

@@ -39,7 +39,9 @@
 
 9.16 MB 是默认构建，14.66 MB 是 `-tags full`。ADR-009 补的能力里有两组重依赖：uTLS（REALITY 与 ClientHello 指纹，1.44 MB，因为它 fork 了整份 `crypto/tls`）和 h2/grpc 传输（0.40 MB，连同它拉进来的 `x/net/idna`）。ADR-010 之后 full 又增加了协议与传输，其中最大的一笔是 hysteria2（+2.09 MB，它需要 `apernet/quic-go` 这个 fork）。这些都不进 lite。
 
-| 构建 | 二进制 | 能力 |
+下表的体积都是 `linux/amd64`、`CGO_ENABLED=0`、`-trimpath -ldflags "-s -w"`。换平台会变：同一份代码原生构建 `windows/amd64` 是 9.38 MB，因为链接进去的运行时不同。
+
+| 构建 | 二进制（linux/amd64） | 能力 |
 | --- | --- | --- |
 | 默认 | 9.16 MB | socks5、http、vmess、vless、tuic、trojan，跑在 tcp、ws、httpupgrade |
 | `-tags full` | 14.66 MB | 再加 shadowsocks（含 2022）、ssh、hysteria2、anytls；传输再加 h2、grpc、REALITY、ClientHello 指纹、xhttp、quic；以及 UDP 中继、规则引擎、DNS 解析、订阅自动更新、`/panel`、限速与配额 |
@@ -153,7 +155,7 @@ nak -version             # 打印版本
 ### 🧪 构建与测试
 
 ```sh
-./build.sh                                   # 默认构建，9.16 MB
+./build.sh                                   # linux/amd64，默认构建 9.16 MB
 TAGS=full ./build.sh                         # 全部能力，14.66 MB
 TARGET_OS=linux TARGET_ARCH=amd64 ./build.sh  # 交叉编译
 ```
@@ -229,7 +231,9 @@ Both kernels were measured on the same host (1.6 GB, Shanghai), which also runs 
 
 9.16 MB is the default build and 14.66 MB is `-tags full`. Two of the capabilities ADR-009 added carry heavy dependencies: uTLS (REALITY and ClientHello fingerprints, 1.44 MB, because it forks all of `crypto/tls`) and the h2/grpc transports (0.40 MB, together with the `x/net/idna` they pull in). After ADR-010 the full build gained more protocols and transports, the largest being hysteria2 at +2.09 MB because it needs the `apernet/quic-go` fork. None of that reaches lite.
 
-| Build | Binary | Capabilities |
+Every size below is `linux/amd64` with `CGO_ENABLED=0` and `-trimpath -ldflags "-s -w"`. Another platform gives another number: a native `windows/amd64` build of the same code is 9.38 MB, because a different runtime is linked in.
+
+| Build | Binary (linux/amd64) | Capabilities |
 | --- | --- | --- |
 | default | 9.16 MB | socks5, http, vmess, vless, tuic, trojan over tcp, ws, httpupgrade |
 | `-tags full` | 14.66 MB | adds shadowsocks (incl. 2022), ssh, hysteria2, anytls; transports h2, grpc, REALITY, ClientHello fingerprints, xhttp, quic; plus UDP relay, rules, DNS, subscription refresh, `/panel`, rate limits and quota |
@@ -343,7 +347,7 @@ Menu edits go through the parsed YAML tree, not through this kernel's own config
 ### 🧪 Building and testing
 
 ```sh
-./build.sh                                   # default build, 9.16 MB
+./build.sh                                   # linux/amd64, default build 9.16 MB
 TAGS=full ./build.sh                         # every capability, 14.66 MB
 TARGET_OS=linux TARGET_ARCH=amd64 ./build.sh  # cross-compile
 ```
