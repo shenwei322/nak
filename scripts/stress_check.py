@@ -65,6 +65,45 @@ def rss(pid):
     return int(output.stdout.strip()) / (1024 * 1024)
 
 
+def leak_verdict(samples):
+    """Return why the series looks like a leak, or None if it converges.
+
+    A leak adds a fixed amount per round forever; a Go heap climbs to its GC target and
+    then settles. Comparing the first round with the last cannot tell those apart, which
+    is why an early version of this script failed a thousand connections that were in
+    fact converging. What separates them is whether the growth is still there at the end:
+    every one of the last three rounds has to clear the tolerance for this to be a leak.
+
+    Split out from the run so the decision can be tested without starting a kernel: the
+    cost of getting it wrong is either a false alarm that gets the threshold loosened, or
+    a missed leak that reaches the deployment host.
+    """
+    if len(samples) < 2:
+        return None
+    per_round = [samples[index] - samples[index - 1] for index in range(1, len(samples))]
+    tail = per_round[-3:] if len(per_round) >= 3 else per_round
+    if tail and min(tail) > LEAK_TOLERANCE_MB:
+        return (f"memory is still climbing {per_round[-1]:+.1f} MB per round after "
+                f"{len(samples)} rounds (tail {[round(value, 1) for value in tail]}); "
+                "a converging heap flattens out")
+    return None
+
+
+def goroutine_verdict(goroutines):
+    """Return why the goroutine count looks leaked, or None.
+
+    Goroutines get their own assertion because RSS can pass while they leak: a parked
+    goroutine holds a small stack, not a heap object large enough to notice.
+    """
+    if not goroutines:
+        return None
+    growth = goroutines[-1] - goroutines[0]
+    if growth > GOROUTINE_TOLERANCE:
+        return (f"goroutines grew by {growth} across rounds ({goroutines[0]} to "
+                f"{goroutines[-1]}); connections are leaving work parked")
+    return None
+
+
 def unit_memory_max():
     path = os.path.join(REPO, "nak.service")
     with open(path, "r", encoding="utf-8") as handle:
@@ -143,28 +182,13 @@ def main():
 
         drift = samples[-1] - samples[0]
 
-        # A leak adds a fixed amount per round forever; a Go heap climbs to its GC target
-        # and then settles. Comparing the first round with the last cannot tell those
-        # apart, which is why an early version of this script failed a thousand
-        # connections that were in fact converging. What separates them is whether the
-        # growth is still there at the end: every one of the last three rounds has to
-        # clear the tolerance for this to be a leak.
-        per_round = [samples[index] - samples[index - 1] for index in range(1, len(samples))]
-        tail = per_round[-3:] if len(per_round) >= 3 else per_round
-        if tail and min(tail) > LEAK_TOLERANCE_MB:
-            raise AssertionError(
-                f"memory is still climbing {per_round[-1]:+.1f} MB per round after {len(samples)} rounds "
-                f"(tail {[round(value, 1) for value in tail]}); a converging heap flattens out"
-            )
+        leak = leak_verdict(samples)
+        if leak:
+            raise AssertionError(leak)
 
-        # Goroutines get their own assertion because RSS can pass while they leak: a
-        # parked goroutine holds a small stack, not a heap object large enough to notice.
-        growth = goroutines[-1] - goroutines[0]
-        if growth > GOROUTINE_TOLERANCE:
-            raise AssertionError(
-                f"goroutines grew by {growth} across rounds ({goroutines[0]} to {goroutines[-1]}); "
-                "connections are leaving work parked"
-            )
+        leak = goroutine_verdict(goroutines)
+        if leak:
+            raise AssertionError(leak)
 
         print(f"PASS: {ROUNDS * PER_ROUND} connections, peak {max(samples):.1f} MB, "
               f"drift {drift:+.1f} MB, goroutines {goroutines[0]}->{goroutines[-1]}, "

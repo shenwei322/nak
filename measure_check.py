@@ -50,6 +50,67 @@ def load_module():
     return module
 
 
+def check_stress_verdicts():
+    """Exercise the two leak verdicts without starting a kernel.
+
+    These decide whether a run fails. Getting them wrong is expensive in both directions:
+    a false alarm gets the threshold loosened until the check stops meaning anything, and
+    a missed leak reaches a host that also runs Postgres, Redis, a gateway and nginx.
+    """
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "stress_check", os.path.join(SCRIPTS, "stress_check.py"))
+    stress = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(stress)
+
+    failures = []
+    tolerance = stress.LEAK_TOLERANCE_MB
+
+    def expect(label, actual, should_leak):
+        if (actual is not None) != should_leak:
+            failures.append(f"{label}: verdict was {actual!r}")
+
+    # A converging heap: climbs, then flattens. This is the shape a thousand connections
+    # actually produced, and the shape the first version of this script wrongly failed.
+    expect("converging heap", stress.leak_verdict([11.7, 13.4, 13.9, 14.1, 14.2, 14.3, 14.3]), False)
+
+    # A real leak: a fixed increment every round, still there at the end.
+    expect("linear leak", stress.leak_verdict([10.0, 11.0, 12.0, 13.0, 14.0]), True)
+
+    # Growth that stopped: the last three rounds are flat, so this converged.
+    expect("stopped growing", stress.leak_verdict([10.0, 11.0, 12.0, 12.0, 12.0, 12.0]), False)
+
+    # A single big jump followed by flat rounds is a warm-up, not a leak.
+    expect("warm-up jump", stress.leak_verdict([10.0, 14.0, 14.1, 14.1, 14.1]), False)
+
+    # Growth at exactly the tolerance must not fail: the threshold is "greater than".
+    expect("exactly at tolerance",
+           stress.leak_verdict([10.0, 10.0 + tolerance, 10.0 + 2 * tolerance, 10.0 + 3 * tolerance]),
+           False)
+
+    # Growth just above the tolerance in every tail round must fail.
+    expect("just over tolerance",
+           stress.leak_verdict([10.0, 10.0 + tolerance * 1.1, 10.0 + tolerance * 2.2,
+                                10.0 + tolerance * 3.3]),
+           True)
+
+    # Fewer than two samples cannot describe a trend.
+    expect("one sample", stress.leak_verdict([12.0]), False)
+    expect("no samples", stress.leak_verdict([]), False)
+
+    # Two samples: the tail is the whole series, so one increase over tolerance is a leak.
+    expect("two samples growing", stress.leak_verdict([10.0, 10.0 + tolerance * 2]), True)
+
+    # Goroutines: a growing count fails even when RSS passes.
+    limit = stress.GOROUTINE_TOLERANCE
+    expect("goroutines flat", stress.goroutine_verdict([12, 12, 12, 12]), False)
+    expect("goroutines at limit", stress.goroutine_verdict([12, 12 + limit]), False)
+    expect("goroutines leaking", stress.goroutine_verdict([12, 12 + limit + 1]), True)
+    expect("goroutines empty", stress.goroutine_verdict([]), False)
+
+    return failures
+
+
 def main():
     failures = []
     module = load_module()
@@ -105,6 +166,8 @@ def main():
     if "NAK_PROFILE" not in source or "NAK_LISTEN_PORT" not in source:
         failures.append("the profile and listen port are not overridable")
 
+    failures.extend(check_stress_verdicts())
+
     if failures:
         print("the measurement script is wrong in ways that would hide a regression:")
         for line in failures:
@@ -112,7 +175,8 @@ def main():
         return 1
 
     print(f"PASS: /proc parsing, platform dispatch ({module.RESIDENT_LABEL}), "
-          f"3 labelled readings, overridable profile and port")
+          f"3 labelled readings, overridable profile and port, "
+          f"13 stress verdicts")
     return 0
 
 

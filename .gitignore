@@ -21,3 +21,7 @@ __pycache__/
 
 # Operator edits written next to a profile at runtime
 *.override.yaml
+
+# Scratch builds the check scripts make to measure a size; a crashed run leaves one behind
+nak-readme-check-tmp
+nak-badge-tmp
