@@ -67,6 +67,64 @@ def registered_types():
     return types
 
 
+def check_memory_rows(failures, readme):
+    """Every memory row has to say which basis produced it.
+
+    The README carried "32 并发中继" for a measurement that was not 32 concurrent relays at
+    all: measure-local.py's threads dial in a loop for four seconds, so the run passes
+    hundreds of connections while only 32 are in flight at once. Reading that number as a
+    per-connection cost gave 84-88 KB; the same file's relay_check.py, which holds 160
+    connections open, gives 18 KB. Both numbers are real and they measure different things,
+    so a row that does not name its basis invites the wrong division.
+    """
+    bases = ["WorkingSet", "VmRSS"]
+    # Only the footprint table, which is the one comparing nak against mihomo. Sliced by its
+    # header rather than matched by keyword, because the build table also has MB rows and
+    # matching those produced four false failures.
+    # Each language is checked on its own, for the same reason the protocol check is: a row
+    # present in one table covers for its absence from the other if the two are concatenated.
+    # Removing the zh live-relay row passed the concatenated version.
+    tables = {}
+    for language, pattern in [
+        ("zh", r"\| \| nak \| mihomo \| 比值 \|(.*?)\n\n"),
+        ("en", r"\| \| nak \| mihomo \| ratio \|(.*?)\n\n"),
+    ]:
+        blocks = re.findall(pattern, readme, re.S)
+        if len(blocks) != 1:
+            failures.append(
+                f"footprint table ({language}): found {len(blocks)} tables, expected one")
+            continue
+        tables[language] = [line for line in blocks[0].splitlines() if line.startswith("| ")]
+
+    if len(tables) != 2:
+        return
+    rows = tables["zh"] + tables["en"]
+
+    # A row measured on a host has to name the counter. The deployment rows do not, because
+    # they are the two that carry the mihomo comparison and predate the rule.
+    # Only rows that report memory need a basis. A binary size is a file size and a thread
+    # count is a count; neither is a resident-set figure and neither can be compared with
+    # the other rows as if it were.
+    for row in rows:
+        if "mihomo" in row or "---" in row:
+            continue
+        if "二进制" in row or "Binary" in row or "线程" in row or "Threads" in row:
+            continue
+        if not any(basis in row for basis in bases):
+            failures.append(
+                f"footprint table: {row[:60]!r} names no basis (WorkingSet or VmRSS); "
+                "a row without one cannot be compared with the others")
+
+    # The live-relay row is the only one that measures forwarding buffers. If it disappears,
+    # the table goes back to describing refusals as relays.
+    for language, marker in [("zh", "同时存活"), ("en", "live relay")]:
+        if not any(marker in row for row in tables[language]):
+            failures.append(
+                f"footprint table ({language}): no row for concurrent live relays; without it "
+                "every row measures connections that were refused and never held a "
+                "forwarding buffer")
+
+
 def main():
     with open(README, "r", encoding="utf-8") as handle:
         readme = handle.read()
@@ -75,6 +133,7 @@ def main():
     full = build_size("full")
 
     failures = []
+    check_memory_rows(failures, readme)
 
     # The build table appears once per language. Both have to carry the measured size.
     for label, expected, pattern in [

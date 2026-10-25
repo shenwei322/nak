@@ -174,7 +174,7 @@ Each of these was a real way the menu could mislead or break a deployment:
 
 ### 内存纪律（本仓库的第一公约）
 
-数字是验收标准：二进制 9.16 MB（默认构建；`-tags full` 为 14.66 MB）、空闲 RSS 19.6 MB、40 并发中继 29.7 MB（对照 mihomo 59.1/94.6，同机 `/proc/<pid>/status` 口径）。开发机复测（WorkingSet 口径，**与前者不可直接比较**）：空闲 11.6 / 13.1 MB、32 并发 14.3 / 15.9 MB。systemd 的 `GOMEMLIMIT=48MiB`、`MemoryHigh=64M`、`MemoryMax=128M` 依据这组数字设定。**任何新功能/新依赖合入前同法重测**（`scripts/measure-local.py` / `measure-live.sh`），README 与 docs/nak-dev-docs/2-架构设计/内存足迹 的表同步更新。
+数字是验收标准：二进制 9.16 MB（默认构建；`-tags full` 为 14.66 MB）、空闲 RSS 19.6 MB、40 并发中继 29.7 MB（对照 mihomo 59.1/94.6，同机 `/proc/<pid>/status` 口径）。开发机复测（WorkingSet 口径，**与前者不可直接比较**）：空闲 11.6 / 13.1 MB、32 线程持续建连 4 秒 14.2 / 15.6 MB、160 条同时存活的中继 14.3 / 15.5 MB。**「32 并发」不是 32 条连接的每连接成本**——measure-local.py 的线程是循环建连的，4 秒里跑过数百条；每连接成本看 relay_check.py 的同时存活读数，约 18 KB。systemd 的 `GOMEMLIMIT=48MiB`、`MemoryHigh=64M`、`MemoryMax=128M` 依据这组数字设定。**任何新功能/新依赖合入前同法重测**（`scripts/measure-local.py` / `measure-live.sh`），README 与 docs/nak-dev-docs/2-架构设计/内存足迹 的表同步更新。
 
 ### Region 契约（ADR-002）
 

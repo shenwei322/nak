@@ -31,11 +31,12 @@
 | | nak | mihomo | 比值 |
 | --- | --- | --- | --- |
 | 二进制（linux/amd64） | 9.16 / 14.66 MB（lite / full） | 59.10 MB | 小 6.4 倍 |
-| 空闲 RSS | 19.6 MB | 94.6 MB | 少 4.8 倍 |
+| 空闲 RSS（部署机，VmRSS 口径） | 19.6 MB | 94.6 MB | 少 4.8 倍 |
 | 空闲 RSS（开发机复测，WorkingSet 口径） | 11.6 / 13.1 MB（lite / full） | — | — |
-| 空闲线程 | 8 | 8 | 持平 |
-| 40 并发中继 | 29.7 MB | — | +10.1 MB |
-| 32 并发中继（开发机复测，WorkingSet 口径） | 14.3 / 15.9 MB（lite / full） | — | — |
+| 空闲线程（部署机） | 8 | 8 | 持平 |
+| 40 并发中继（部署机，VmRSS 口径） | 29.7 MB | — | +10.1 MB |
+| 32 线程持续建连 4 秒（开发机复测，WorkingSet 口径） | 14.2 / 15.6 MB（lite / full） | — | — |
+| 160 条同时存活的中继（开发机复测，WorkingSet 口径） | 14.3 / 15.5 MB（lite / full） | — | — |
 
 9.16 MB 是默认构建，14.66 MB 是 `-tags full`。ADR-009 补的能力里有两组重依赖：uTLS（REALITY 与 ClientHello 指纹，1.44 MB，因为它 fork 了整份 `crypto/tls`）和 h2/grpc 传输（0.40 MB，连同它拉进来的 `x/net/idna`）。ADR-010 之后 full 又增加了协议与传输，其中最大的一笔是 hysteria2（+2.09 MB，它需要 `apernet/quic-go` 这个 fork）。这些都不进 lite。
 
@@ -223,11 +224,12 @@ Both kernels were measured on the same host (1.6 GB, Shanghai), which also runs 
 | | nak | mihomo | ratio |
 | --- | --- | --- | --- |
 | Binary (linux/amd64) | 9.16 / 14.66 MB (lite / full) | 59.10 MB | 6.4× smaller |
-| Idle RSS | 19.6 MB | 94.6 MB | 4.8× less |
+| Idle RSS (deployment host, VmRSS) | 19.6 MB | 94.6 MB | 4.8× less |
 | Idle RSS (dev host, WorkingSet) | 11.6 / 13.1 MB (lite / full) | — | — |
-| Threads idle | 8 | 8 | equal |
-| 40 concurrent relays | 29.7 MB | — | +10.1 MB |
-| 32 concurrent relays (dev host, WorkingSet) | 14.3 / 15.9 MB (lite / full) | — | — |
+| Threads idle (deployment host) | 8 | 8 | equal |
+| 40 concurrent relays (deployment host, VmRSS) | 29.7 MB | — | +10.1 MB |
+| 32 threads dialling for 4 s (dev host, WorkingSet) | 14.2 / 15.6 MB (lite / full) | — | — |
+| 160 concurrent live relays (dev host, WorkingSet) | 14.3 / 15.5 MB (lite / full) | — | — |
 
 9.16 MB is the default build and 14.66 MB is `-tags full`. Two of the capabilities ADR-009 added carry heavy dependencies: uTLS (REALITY and ClientHello fingerprints, 1.44 MB, because it forks all of `crypto/tls`) and the h2/grpc transports (0.40 MB, together with the `x/net/idna` they pull in). After ADR-010 the full build gained more protocols and transports, the largest being hysteria2 at +2.09 MB because it needs the `apernet/quic-go` fork. None of that reaches lite.
 
