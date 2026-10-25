@@ -25,3 +25,6 @@ __pycache__/
 # Scratch builds the check scripts make to measure a size; a crashed run leaves one behind
 nak-readme-check-tmp
 nak-badge-tmp
+
+# Scratch scripts run from the repository root; never part of the project
+.*.py
