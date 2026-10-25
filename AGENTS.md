@@ -242,7 +242,7 @@ Each of these was a real way the menu could mislead or break a deployment:
 ## 7. 文档（docs/nak-dev-docs/）
 
 - **索引**：`docs/nak-dev-docs/README.md`；结构仿 Qomicex `junsi-dev-docs`
-- **ADR**：编号由文件名承载，正文首行标题与文件名一致；当前 001–008 无空缺，新增从 **009** 起。开新 ADR 前先核对文件名，不要只按「最大号+1」
+- **ADR**：编号由文件名承载，正文首行标题与文件名一致；当前 001–011 无空缺，新增从 **012** 起。开新 ADR 前先核对文件名，不要只按「最大号+1」
 - **已知问题/待办**的唯一事实源：`docs/nak-dev-docs/8-部署运维/TODO.md`（修完移入已归档并链闭环记录，不直接删）
 - **端点形状**：`docs/nak-dev-docs/3-API规范/控制端点列表.md` 与 `new-api对接契约.md`——改端点必须同步这两篇 + `contract_check.py`
 - **内存口径**：`docs/nak-dev-docs/2-架构设计/内存足迹.md`——测法与数字的权威出处
@@ -290,7 +290,7 @@ Each of these was a real way the menu could mislead or break a deployment:
 ### 开新 ADR
 
 1. 复制既有 ADR 的六段结构（属性表/背景/决策/备选方案/影响/修订记录）
-2. 文件名 `ADR-NNN-标题.md`，编号从 009 起
+2. 文件名 `ADR-NNN-标题.md`，编号接着现有最大值往下排（当前到 011）
 3. 更新 `docs/nak-dev-docs/README.md` 索引
 
 ---
