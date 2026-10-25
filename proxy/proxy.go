@@ -144,6 +144,8 @@ func buildOne(entry config.ProxyEntry) (Dialer, error) {
 		return newSSHDialer(entry)
 	case "hysteria2", "hy2":
 		return newHysteria2Dialer(entry)
+	case "anytls":
+		return newAnyTLSDialer(entry)
 	default:
 		return nil, fmt.Errorf("%w: %s", ErrUnsupported, entry.Type)
 	}
