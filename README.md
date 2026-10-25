@@ -3,7 +3,7 @@
 <p>
   <a href="https://github.com/shenwei322/nak/releases/tag/v1.0.0"><img alt="release v1.0.0" src=".github/badges/release.svg"></a>
   <img alt="go 1.25.1" src=".github/badges/go.svg">
-  <img alt="binary 9.21 MB" src=".github/badges/binary.svg">
+  <img alt="binary 9.16 MB" src=".github/badges/binary.svg">
   <img alt="idle rss 19.6 MB" src=".github/badges/idle-rss.svg">
   <img alt="scope: TCP only" src=".github/badges/scope.svg">
   <img alt="license MIT" src=".github/badges/license.svg">
@@ -30,20 +30,21 @@
 
 | | nak | mihomo | 比值 |
 | --- | --- | --- | --- |
-| 二进制（linux/amd64） | 9.21 MB | 59.10 MB | 小 6.4 倍 |
+| 二进制（linux/amd64） | 9.16 / 14.66 MB（lite / full） | 59.10 MB | 小 6.4 倍 |
 | 空闲 RSS | 19.6 MB | 94.6 MB | 少 4.8 倍 |
-| 空闲 RSS（开发机复测，WorkingSet 口径） | 11.9 / 12.7 MB（lite / full） | — | — |
+| 空闲 RSS（开发机复测，WorkingSet 口径） | 11.6 / 13.1 MB（lite / full） | — | — |
 | 空闲线程 | 8 | 8 | 持平 |
 | 40 并发中继 | 29.7 MB | — | +10.1 MB |
+| 32 并发中继（开发机复测，WorkingSet 口径） | 14.3 / 15.9 MB（lite / full） | — | — |
 
-9.21 MB 是默认构建。ADR-009 补的能力里有两组重依赖：uTLS（REALITY 与 ClientHello 指纹，1.44 MB，因为它 fork 了整份 `crypto/tls`）和 h2/grpc 传输（0.40 MB，连同它拉进来的 `x/net/idna`）。两组合计 1.84 MB，超过 9.5 MB 门槛，因此挪到 `-tags full` 下按需编译：
+9.16 MB 是默认构建，14.66 MB 是 `-tags full`。ADR-009 补的能力里有两组重依赖：uTLS（REALITY 与 ClientHello 指纹，1.44 MB，因为它 fork 了整份 `crypto/tls`）和 h2/grpc 传输（0.40 MB，连同它拉进来的 `x/net/idna`）。ADR-010 之后 full 又增加了协议与传输，其中最大的一笔是 hysteria2（+2.09 MB，它需要 `apernet/quic-go` 这个 fork）。这些都不进 lite。
 
 | 构建 | 二进制 | 能力 |
 | --- | --- | --- |
-| 默认 | 9.21 MB | vmess/vless/tuic/trojan/socks5/http，跑在 tcp、ws、httpupgrade |
-| `-tags full` | 12.53 MB | 再加 REALITY、客户端指纹、h2、grpc、shadowsocks |
+| 默认 | 9.16 MB | socks5、http、vmess、vless、tuic、trojan，跑在 tcp、ws、httpupgrade |
+| `-tags full` | 14.66 MB | 再加 shadowsocks（含 2022）、ssh、hysteria2、anytls；传输再加 h2、grpc、REALITY、ClientHello 指纹、xhttp、quic；以及 UDP 中继、规则引擎、DNS 解析、订阅自动更新、`/panel`、限速与配额 |
 
-默认构建遇到 REALITY 节点会在载入时报错并跳过；遇到 `client-fingerprint` 或 `disable-sni` 只在首次出现时告警一次。指纹是伪装，缺了握手仍能完成；REALITY 缺了，服务端会直接拒绝。
+默认构建遇到 full 专属的能力时按名拒绝并点名 `-tags full`，而不是静默降级：REALITY 节点、shadowsocks 节点、xhttp 或 quic 传输都会在载入时报错。`client-fingerprint` 或 `disable-sni` 只在首次出现时告警一次——指纹是伪装，缺了握手仍能完成；REALITY 缺了，服务端会直接拒绝。
 
 上表的 RSS 两行来自部署机，尚未针对本版重采。同机同 profile 的 A/B（Linux 6.18，`/proc/<pid>/status` 的 VmRSS，`testdata/e2e.yaml`）给出的是二进制变化对应的增量：
 
@@ -72,13 +73,13 @@ TUN、DNS 拦截、UDP 中继、规则引擎、geo 数据库、进程匹配在 `
 | | `nak`（默认） | `nak-full`（`TAGS=full`） |
 | --- | --- | --- |
 | scope | 窄内核，ADR-001 原样 | 按批次补齐 |
-| 协议 | vmess、vless、tuic、trojan、socks5、http | 再加 shadowsocks（后续批次继续） |
-| 传输与 TLS | tcp、ws、httpupgrade | 再加 h2、grpc、REALITY、ClientHello 指纹 |
+| 协议 | socks5、http、vmess、vless、tuic、trojan | 再加 shadowsocks（含 2022）、ssh、hysteria2、anytls |
+| 传输与 TLS | tcp、ws、httpupgrade | 再加 h2、grpc、REALITY、ClientHello 指纹、xhttp、quic |
 | 门槛 | ≤9.5 MB，空闲 ≤22 MB | ≤40 MB，空闲 ≤80 MB |
 
-lite 的窄 scope 是永久的，不是「暂时不做」：新功能只进 full。理由是体积——把 UDP 中继、规则引擎、DNS 与订阅一起塞进一个二进制，按主流实现估算会推到 25–40 MB，那时它就不再是这个项目了。差距清单见 [`2-架构设计/与主流内核的能力对比.md`](docs/nak-dev-docs/2-架构设计/与主流内核的能力对比.md)。
+lite 的窄 scope 是永久的，不是「暂时不做」：新功能只进 full。理由是体积——把 UDP 中继、规则引擎、DNS 与订阅一起塞进一个二进制，按主流实现估算会推到 25–40 MB，那时它就不再是这个项目了。差距清单见 [`2-架构设计/功能差距矩阵.md`](docs/nak-dev-docs/2-架构设计/功能差距矩阵.md)，协议列由 `matrix_check.py` 与注册表双向核对。
 
-`full` 目前已有 Shadowsocks 出站（B1）、规则引擎（B2），以及 UDP 中继的前半（B3）。规则支持 `DOMAIN`、`DOMAIN-SUFFIX`、`DOMAIN-KEYWORD`、`IP-CIDR`、`IP-CIDR6`、`MATCH`；目标可写 region 短标签（`JP`）或组名（`region-JP-7902`），也可写 `DIRECT` 让内核本机直连。`GEOIP`、`GEOSITE`、`RULE-SET`、`SCRIPT` 会被跳过并在启动日志里逐条列出——它们需要本内核不携带的数据库或脚本宿主。lite 解析同一份 `rules:` 但不应用，启动时告警一次。
+`full` 已补齐 ADR-010 的全部批次：Shadowsocks 与 SS2022（B1）、规则引擎（B2）、UDP 中继（B3）、DNS 解析（B4）、xhttp 与 quic 传输（B5）、AnyTLS / hysteria2 / SSH（B6）、订阅自动更新与 `/panel`（B7）、限速与配额（B8）。规则支持 `DOMAIN`、`DOMAIN-SUFFIX`、`DOMAIN-KEYWORD`、`IP-CIDR`、`IP-CIDR6`、`MATCH`；目标可写 region 短标签（`JP`）或组名（`region-JP-7902`），也可写 `DIRECT` 让内核本机直连。`GEOIP`、`GEOSITE`、`RULE-SET`、`SCRIPT` 会被跳过并在启动日志里逐条列出——它们需要本内核不携带的数据库或脚本宿主。lite 解析同一份 `rules:` 但不应用，启动时告警一次。
 
 `full` 还有一个只读面板：`GET /panel` 返回单个自包含 HTML 页面，列出每个 region 的当前节点、成员数、健康状态、上下行与内存占用，每 3 秒自己刷新。页面不引用任何外部资源——运维网络常常连不到 CDN，一个样式加载失败的仪表盘看起来和内核挂了没区别。所有写端点仍然要 Bearer secret，面板里不放 secret，因为它会被任何能访问这个端口的人看到。
 
@@ -90,12 +91,14 @@ UDP 覆盖到哪一步要说清楚：SOCKS5 `UDP ASSOCIATE` 已通，出口有�
 | --- | --- |
 | `main.go` | 载入 profile、构建 registry、为每个 region 开监听 |
 | `config/` | profile 解析与校验 |
-| `proxy/` | 每协议一个拨号器：`vmess`、`vless`、`tuic`、`trojan`、`socks5`、`http`；传输 tcp、ws、httpupgrade 在默认构建里，h2、grpc 与 `shadowsocks` 在 `-tags full` 里 |
+| `proxy/` | 每协议一个拨号器。默认构建：`socks5`、`http`、`vmess`、`vless`、`tuic`、`trojan`，传输 tcp、ws、httpupgrade。`-tags full` 再加 `shadowsocks`（含 2022）、`ssh`、`hysteria2`、`anytls`，传输 h2、grpc、REALITY、指纹、xhttp、quic，以及 UDP 中继与规则引擎 |
 | `region/` | region 分组、健康检查、故障转移选择 |
+| `menu/` | 交互菜单，经 `yaml.Node` 树回写 profile（ADR-007） |
 | `socks/` | 入站 SOCKS5，每 region 一个 |
 | `admin/` | 运维编辑：增删节点、钉住节点，并持久化 |
-| `control/` | 网关与控制台使用的 HTTP 端点 |
+| `control/` | 网关与控制台使用的 HTTP 端点，以及 full 的 `/panel` |
 | `testdata/` | 测试与端到端脚本使用的离线样本 |
+| `scripts/` | 体积、内存、吞吐与压力测量；`matrix_check.py` 等核对脚本 |
 
 ### 📐 Region 契约
 
@@ -150,24 +153,42 @@ nak -version             # 打印版本
 ### 🧪 构建与测试
 
 ```sh
-./build.sh                                   # 默认构建，9.2 MB
-TAGS=full ./build.sh                         # 带 REALITY、指纹、h2、grpc，11.0 MB
+./build.sh                                   # 默认构建，9.16 MB
+TAGS=full ./build.sh                         # 全部能力，14.66 MB
 TARGET_OS=linux TARGET_ARCH=amd64 ./build.sh  # 交叉编译
 ```
 
 ```sh
-go test ./...            # 默认构建
-go test -tags full ./...  # full 构建
+gofmt -l .                                  # 必须无输出
+go vet ./... && go vet -tags full ./...
+go test ./...                               # 默认构建
+go test -tags full ./...                    # full 构建
+go test -tags "full with_quic" ./...        # quic 传输：它的测试驱动 sing-box 自己的服务端，
+                                            # 那个服务端带 with_quic 标签，不带就看不到符号
 ```
 
+对构建产物打真实流量（脚本里的二进制名是写死的，见 AGENTS.md §6）：
+
 ```sh
-go test ./...              # 单元与离线端到端
-python e2e_check.py        # 对构建产物打真实流量
-python admin_e2e.py        # 演练可写 API，并证明流量随之改变
-python contract_check.py   # 校验 new-api 解析的 /proxies 载荷
+go build -o nak-test.exe . && python e2e_check.py       # 端到端
+go build -o nak-test.exe . && python logformat_check.py # 三种日志配置，含错值必须启动失败
+go build -tags full -o nak-full.exe . && python rules_check.py        # 两个构建各跑一次
+go build -tags full -o nak-full.exe . && python panel_check.py        # full 给页面，lite 回 501
+go build -tags full -o nak-full.exe . && python quota_check.py        # 额度耗尽后回 0x02
+go build -tags full -o nak-full.exe . && python subscription_check.py # full 替换留 .bak，lite 不动
+./build.sh && python admin_e2e.py                       # 可写 API 演练
+./build.sh && python contract_check.py                  # new-api 解析的 /proxies 载荷
+python scripts/throughput_check.py                      # 32 MB 上送，不得超过直连 3 倍
+python scripts/stress_check.py nak-test.exe             # 160 连接，断言最后三轮增量收敛
+python matrix_check.py                                  # 矩阵协议列与注册表双向一致
+python docs_check.py                                    # 索引与磁盘一致
+python ci_check.py                                      # ci.yml 与本文件必跑清单一致
+python unit_check.py                                    # ReadWritePaths 覆盖 profile 目录
 ```
 
 `proxy/realprofile_test.go` 在 `testdata/prod-sub.yaml` 存在时读取它，缺失时跳过。该文件是真实订阅凭据，永不提交。
+
+验证等级在矩阵里逐行标注：`真对端` 表示测试启动的是第三方实现的服务端（sing-box、Xray、anytls 等），`自建制` 表示服务端由本仓库写，`单元` 只证明构造正确。`matrix_check.py` 会核对这一列非空，因为空白的差异读起来像疏漏而不是取舍。
 
 顶部的徽章是仓库内的 SVG（`.github/badges/`），由 `scripts/gen-badges.py` 生成。数字变了要重跑它，否则徽章会和正文对不上。
 
@@ -199,18 +220,19 @@ Both kernels were measured on the same host (1.6 GB, Shanghai), which also runs 
 
 | | nak | mihomo | ratio |
 | --- | --- | --- | --- |
-| Binary (linux/amd64) | 9.21 MB | 59.10 MB | 6.4× smaller |
+| Binary (linux/amd64) | 9.16 / 14.66 MB (lite / full) | 59.10 MB | 6.4× smaller |
 | Idle RSS | 19.6 MB | 94.6 MB | 4.8× less |
-| Idle RSS (dev host, WorkingSet) | 11.9 / 12.7 MB (lite / full) | — | — |
+| Idle RSS (dev host, WorkingSet) | 11.6 / 13.1 MB (lite / full) | — | — |
 | Threads idle | 8 | 8 | equal |
 | 40 concurrent relays | 29.7 MB | — | +10.1 MB |
+| 32 concurrent relays (dev host, WorkingSet) | 14.3 / 15.9 MB (lite / full) | — | — |
 
-9.21 MB is the default build. Two of the capabilities ADR-009 added carry heavy dependencies: uTLS (REALITY and ClientHello fingerprints, 1.44 MB, because it forks all of `crypto/tls`) and the h2/grpc transports (0.40 MB, together with the `x/net/idna` they pull in). At 1.84 MB combined they overrun the 9.5 MB budget, so they move behind `-tags full`:
+9.16 MB is the default build and 14.66 MB is `-tags full`. Two of the capabilities ADR-009 added carry heavy dependencies: uTLS (REALITY and ClientHello fingerprints, 1.44 MB, because it forks all of `crypto/tls`) and the h2/grpc transports (0.40 MB, together with the `x/net/idna` they pull in). After ADR-010 the full build gained more protocols and transports, the largest being hysteria2 at +2.09 MB because it needs the `apernet/quic-go` fork. None of that reaches lite.
 
 | Build | Binary | Capabilities |
 | --- | --- | --- |
-| default | 9.21 MB | vmess/vless/tuic/trojan/socks5/http over tcp, ws, httpupgrade |
-| `-tags full` | 12.53 MB | adds REALITY, client fingerprints, h2, grpc, shadowsocks |
+| default | 9.16 MB | socks5, http, vmess, vless, tuic, trojan over tcp, ws, httpupgrade |
+| `-tags full` | 14.66 MB | adds shadowsocks (incl. 2022), ssh, hysteria2, anytls; transports h2, grpc, REALITY, ClientHello fingerprints, xhttp, quic; plus UDP relay, rules, DNS, subscription refresh, `/panel`, rate limits and quota |
 
 A REALITY node in the default build is refused at load time and skipped. A `client-fingerprint` or `disable-sni` node is warned about once: a fingerprint is disguise, so the handshake still completes without it, while a REALITY server rejects a ClientHello it did not seal.
 
@@ -259,12 +281,14 @@ How far UDP actually goes: SOCKS5 `UDP ASSOCIATE` works, and the exit can be a s
 | --- | --- |
 | `main.go` | Loads the profile, builds the registry, opens one listener per region |
 | `config/` | Profile parsing and validation |
-| `proxy/` | One dialer per node protocol: `vmess`, `vless`, `tuic`, `trojan`, `socks5`, `http`; transports tcp, ws and httpupgrade ship by default, h2, grpc and `shadowsocks` behind `-tags full` |
+| `proxy/` | One dialer per node protocol. Default build: `socks5`, `http`, `vmess`, `vless`, `tuic`, `trojan` over tcp, ws, httpupgrade. `-tags full` adds `shadowsocks` (incl. 2022), `ssh`, `hysteria2`, `anytls`, the h2/grpc/REALITY/xhttp/quic transports, ClientHello fingerprints, UDP relay and the rule engine |
 | `region/` | Region groups, health checking, failover selection |
+| `menu/` | Interactive menu, rewrites the profile through a `yaml.Node` tree (ADR-007) |
 | `socks/` | Inbound SOCKS5 server, one per region |
 | `admin/` | Operator edits: add, remove, and pin nodes, with persistence |
-| `control/` | HTTP endpoints the gateway and the console use |
+| `control/` | HTTP endpoints the gateway and the console use, plus `/panel` in full |
 | `testdata/` | Offline fixtures used by tests and the end-to-end scripts |
+| `scripts/` | Size, memory, throughput and stress measurement; the `*_check.py` verifiers |
 
 ### 📐 Region contract
 
@@ -319,24 +343,42 @@ Menu edits go through the parsed YAML tree, not through this kernel's own config
 ### 🧪 Building and testing
 
 ```sh
-./build.sh                                   # default build, 9.2 MB
-TAGS=full ./build.sh                         # adds REALITY, fingerprints, h2, grpc at 11.0 MB
+./build.sh                                   # default build, 9.16 MB
+TAGS=full ./build.sh                         # every capability, 14.66 MB
 TARGET_OS=linux TARGET_ARCH=amd64 ./build.sh  # cross-compile
 ```
 
 ```sh
-go test ./...            # default build
-go test -tags full ./...  # full build
+gofmt -l .                                  # must print nothing
+go vet ./... && go vet -tags full ./...
+go test ./...                               # default build
+go test -tags full ./...                    # full build
+go test -tags "full with_quic" ./...        # quic transport: its test drives sing-box's own
+                                            # server, and that package is behind with_quic
 ```
 
+Traffic against the built binary (the scripts hardcode their binary names, see AGENTS.md §6):
+
 ```sh
-go test ./...              # unit and offline end-to-end
-python e2e_check.py        # drives real traffic through the built binary
-python admin_e2e.py        # exercises the writable API and proves traffic follows
-python contract_check.py   # verifies the /proxies payload new-api parses
+go build -o nak-test.exe . && python e2e_check.py       # end to end
+go build -o nak-test.exe . && python logformat_check.py # three log configs, bad value must fail startup
+go build -tags full -o nak-full.exe . && python rules_check.py        # both builds, one run each
+go build -tags full -o nak-full.exe . && python panel_check.py        # full serves, lite answers 501
+go build -tags full -o nak-full.exe . && python quota_check.py        # 0x02 once the quota is spent
+go build -tags full -o nak-full.exe . && python subscription_check.py # full replaces with .bak, lite does not
+./build.sh && python admin_e2e.py                       # the writable API, traffic follows
+./build.sh && python contract_check.py                  # the /proxies payload new-api parses
+python scripts/throughput_check.py                      # 32 MB upload, under 3x direct
+python scripts/stress_check.py nak-test.exe             # 160 connections, last three deltas must converge
+python matrix_check.py                                  # matrix protocol column matches the registry
+python docs_check.py                                    # index and disk agree
+python ci_check.py                                      # ci.yml and this list agree
+python unit_check.py                                    # ReadWritePaths covers the profile directory
 ```
 
 `proxy/realprofile_test.go` reads `testdata/prod-sub.yaml` when it exists and skips otherwise. That file holds live subscription credentials, so it is never committed.
+
+Every row of the matrix carries a verification level. `真对端` means the test starts a server written by someone else — sing-box, Xray, anytls — so a passing run is evidence of interoperability rather than of self-consistency. `自建制` means the server is written here, `单元` means only construction is checked. `matrix_check.py` requires the column to be non-empty, because a blank cell reads like an oversight rather than a trade-off.
 
 The badges at the top are SVGs committed under `.github/badges/` and generated by `scripts/gen-badges.py`. Re-run it when a number moves, or the badge will contradict the text below.
 

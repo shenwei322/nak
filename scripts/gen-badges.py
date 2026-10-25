@@ -8,16 +8,45 @@ and are committed. Re-run this after changing a number it prints.
     python scripts/gen-badges.py
 """
 
+import re
+import subprocess
 from pathlib import Path
 
-OUT = Path(__file__).resolve().parent.parent / ".github" / "badges"
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / ".github" / "badges"
+
+
+def go_directive():
+    """The Go version go.mod pins, which is what the badge claims."""
+    text = (ROOT / "go.mod").read_text(encoding="utf-8")
+    match = re.search(r"^go (\S+)$", text, re.M)
+    return match.group(1) if match else "unknown"
+
+
+def lite_binary_size():
+    """Build the default binary and read its size.
+
+    Hardcoding this number is how the badge drifted three releases behind the
+    text it sits above: regenerating did not help, because the value was a
+    literal. Measuring makes the badge unable to disagree with the build.
+    """
+    target = ROOT / "nak-badge-tmp"
+    env = {"CGO_ENABLED": "0", "GOOS": "linux", "GOARCH": "amd64"}
+    subprocess.run(
+        ["go", "build", "-trimpath", "-ldflags", "-s -w", "-o", str(target), "."],
+        cwd=ROOT, check=True, env={**__import__("os").environ, **env},
+    )
+    size = target.stat().st_size / (1024 * 1024)
+    target.unlink()
+    return f"{size:.2f} MB"
+
 
 BADGES = {
     "release.svg": ("release", "v1.0.0", "#0e7fc0"),
-    "go.svg": ("go", "1.25.1", "#00ADD8"),
-    "binary.svg": ("binary", "9.19 MB", "#2ea043"),
+    "go.svg": ("go", go_directive(), "#00ADD8"),
+    "binary.svg": ("binary", lite_binary_size(), "#2ea043"),
     "idle-rss.svg": ("idle rss", "19.6 MB", "#2ea043"),
-    "scope.svg": ("scope", "TCP only", "#6e7681"),
+    "scope.svg": ("scope", "10 protocols", "#6e7681"),
     "license.svg": ("license", "MIT", "#3da639"),
 }
 

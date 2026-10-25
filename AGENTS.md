@@ -78,6 +78,10 @@ python docs_check.py
 #   docs_check.py 核对索引与磁盘一致：每个文档都在索引里、ADR 编号连续、首行标题对得上、
 #   引用的 ADR 都有文件。改文档结构或加 ADR 必跑
 
+python readme_check.py
+#   readme_check.py 核对 README 的数字与构建一致：两种构建的体积、徽章、go 指令，
+#   以及每个注册的协议是否出现在两种语言的构建表里。改体积、改协议或改徽章必跑
+
 python matrix_check.py
 #   matrix_check.py 核对 功能差距矩阵：协议列与 proxy.Build 的注册表双向一致，且六张表
 #   列数对得上表头、每行最后一列非空（空白的差异读起来像疏漏而不是取舍）。改表必跑
@@ -204,7 +208,7 @@ Each of these was a real way the menu could mislead or break a deployment:
 - **两个 quic-go 同时在依赖树里**：TUIC 用官方的 `quic-go/quic-go`，hysteria2 用 `apernet/quic-go`（fork，只有这个 fork 才有 hysteria 需要的拥塞控制接口）。两者不冲突，但链进 full 构建后体积多出约 2 MB，是单笔最大的依赖成本。lite 完全不链接它们。
 - **quic 传输的测试靠 sing-box 的 `with_quic` 构建标签**：`transport/v2rayquic` 整个包都在该标签下，不带它测试连符号都看不到。CI 因此跑三种组合（无标签 / `full` / `full with_quic`），少跑一种等于这组测试不存在
 - **anytls 靠 `replace` 才能引入**：该库的 `go.mod` 声明 `module anytls`，而仓库在 `github.com/anytls/anytls-go`。`anytls` 首段没有小数点，不是合法模块路径，所以 `go get github.com/anytls/anytls-go` 直接失败。go.mod 里的 `replace anytls => github.com/anytls/anytls-go v0.0.13` 是唯一入口，删掉它构建立刻断。
-- **README.md 是对外门面**：改动行为后核对 README 的数字表与 Layout 表是否仍然属实
+- **README.md 是对外门面，而它会漂**：三轮之前它写着 9.21 MB 与 12.53 MB，徽章把体积存成字面量所以重跑生成器也只是复制旧值。`readme_check.py` 现在构建两种二进制、读徽章、读 go.mod、读注册表，逐项比对；改数字或改协议后跑它，别靠眼睛
 
 ---
 
