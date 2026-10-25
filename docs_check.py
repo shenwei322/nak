@@ -25,6 +25,57 @@ def relative(path):
     return os.path.relpath(path, DOCS).replace("\\", "/")
 
 
+TODO = os.path.join(DOCS, "8-部署运维", "TODO.md")
+
+# Capabilities the TODO has claimed were outstanding while the code had already shipped
+# them. Each entry pairs a phrase that would only appear in an active item with the file
+# that disproves it. This is deliberately a short fixed list: a general "does this sentence
+# contradict the tree" check is not decidable, and pretending otherwise produces a checker
+# that passes on everything.
+TODO_CONTRADICTIONS = [
+    ("AnyTLS", "未做", "proxy/anytls.go"),
+    ("Hysteria2", "未做", "proxy/hysteria2.go"),
+    ("xhttp", "未做", "proxy/xhttp.go"),
+    ("原生 QUIC", "未做", "proxy/quic.go"),
+    ("Shadowsocks", "未做", "proxy/shadowsocks.go"),
+]
+
+
+def active_section():
+    """Return the text between the active-todo heading and the closed-todo heading."""
+    with open(TODO, "r", encoding="utf-8") as handle:
+        text = handle.read()
+    start = text.find("## 活跃待办")
+    end = text.find("## 已闭环")
+    if start == -1 or end == -1 or end < start:
+        return None
+    return text[start:end]
+
+
+def check_todo_claims(failures):
+    """The TODO is the single source of truth for outstanding work.
+
+    It listed "B5 xhttp / QUIC 未做", "AnyTLS 未做" and "Hysteria2 需要真实服务端" while all
+    three had shipped and had third-party servers behind their tests. A reader planning the
+    next round would have scheduled work that was already done. Only the active section is
+    checked: the closed section is supposed to name finished capabilities.
+    """
+    active = active_section()
+    if active is None:
+        failures.append("TODO.md: could not find the 活跃待办 and 已闭环 sections")
+        return
+    for capability, denial, relative in TODO_CONTRADICTIONS:
+        if capability not in active:
+            continue
+        if denial not in active:
+            continue
+        if not os.path.exists(os.path.join(REPO, relative.replace("/", os.sep))):
+            continue
+        failures.append(
+            f"TODO.md: the active list says {capability} is {denial}, but {relative} exists; "
+            "move the item to 已闭环 with the evidence")
+
+
 def main():
     if not os.path.exists(INDEX):
         raise AssertionError(f"{INDEX} is missing; there is no index to check")
@@ -79,6 +130,8 @@ def main():
     if dangling:
         failures.append(f"references to nonexistent ADRs: {['%03d' % n for n in dangling]}")
 
+    check_todo_claims(failures)
+
     if failures:
         for failure in failures:
             print(f"FAIL: {failure}")
@@ -86,6 +139,8 @@ def main():
 
     print(f"PASS: {len(documents) - 1} docs linked, {len(adrs)} ADRs contiguous and correctly "
           f"titled, {len(referenced)} references resolve")
+    print(f"      TODO has no active item whose capability already shipped "
+          f"({len(TODO_CONTRADICTIONS)} pairs checked)")
     return 0
 
 
