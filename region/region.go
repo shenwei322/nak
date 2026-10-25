@@ -114,7 +114,10 @@ func (m *Manager) Initialize(profile *config.Profile) error {
 	defer m.mu.Unlock()
 
 	for _, listener := range profile.Listeners {
-		if !strings.EqualFold(listener.Type, "socks") {
+		// Every inbound this kernel serves gets a region endpoint. Checking for "socks"
+		// alone silently dropped http and mixed listeners, which then failed the build
+		// with "no usable region listener" and no hint about why.
+		if !config.KnownListenerType(listener.Type) {
 			continue
 		}
 		group, ok := groups[listener.Proxy]

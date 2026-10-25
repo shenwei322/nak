@@ -114,6 +114,19 @@ func run(configPath string) error {
 
 	startSubscriptionRefresh(ctx, profile, configPath, logger)
 
+	// Inbound protocol per listener, keyed by port for the same reason as the limits
+	// below. A typo has to fail the start: serving SOCKS5 to a client configured for
+	// something else produces a hang, not an error the operator can read.
+	listenerModes := map[int]string{}
+	for _, entry := range profile.Listeners {
+		if !socks.KnownListenerType(entry.Type) {
+			return fmt.Errorf("listener %q: unknown type %q", entry.Name, entry.Type)
+		}
+		if entry.Type != "" {
+			listenerModes[entry.Port] = entry.Type
+		}
+	}
+
 	// Rate limits are keyed by the listener's declared port, because ADR-002 makes
 	// that port authoritative and a group name's port only a hint.
 	rateLimits := map[int]float64{}
@@ -161,12 +174,17 @@ func run(configPath string) error {
 			return fmt.Errorf("listen %s: %w", endpoint.Address, err)
 		}
 		listeners = append(listeners, server)
+		mode := listenerModes[endpoint.Port]
+		if mode == "" {
+			mode = socks.ModeSocks
+		}
 		go func() {
-			if serveErr := server.Serve(ctx, listener); serveErr != nil && !errors.Is(serveErr, net.ErrClosed) {
+			if serveErr := server.ServeAs(ctx, listener, mode); serveErr != nil && !errors.Is(serveErr, net.ErrClosed) {
 				logger.Error("listener stopped", "address", endpoint.Address, "error", serveErr)
 			}
 		}()
-		logger.Info("region listener ready", "region", endpoint.Region, "address", endpoint.Address)
+		logger.Info("region listener ready", "region", endpoint.Region,
+			"address", endpoint.Address, "type", mode)
 	}
 	defer func() {
 		for _, server := range listeners {

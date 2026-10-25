@@ -341,6 +341,35 @@ type Subscription struct {
 }
 
 // Listener is an inbound SOCKS listener bound to one group.
+// Inbound protocol names for listener.type. socks is the default; http and mixed are full
+// features (ADR-012). Both builds parse all three so a typo is rejected at startup rather
+// than producing a listener that accepts and then hangs.
+const (
+	ListenerSocks = "socks"
+	ListenerHTTP  = "http"
+	ListenerMixed = "mixed"
+)
+
+// KnownListenerType reports whether a listener type is one this kernel defines, in either
+// build. It lives here rather than in socks because the region builder needs the same answer
+// and depends on config, not on the inbound package.
+func KnownListenerType(mode string) bool {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "", ListenerSocks, ListenerHTTP, ListenerMixed:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsSOCKSListener reports whether a listener speaks the default inbound protocol. The region
+// builder uses it to decide what counts as a region endpoint, which is every inbound this
+// kernel can serve, not just the historical one.
+func IsSOCKSListener(mode string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(mode))
+	return normalized == "" || normalized == ListenerSocks
+}
+
 type Listener struct {
 	Name   string `yaml:"name"`
 	Type   string `yaml:"type"`

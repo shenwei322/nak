@@ -92,6 +92,7 @@ jobs:
           python3 quota_check.py
           python3 subscription_check.py
           python3 rules_check.py
+          python3 inbound_check.py
 
       - name: throughput
         run: python3 scripts/throughput_check.py

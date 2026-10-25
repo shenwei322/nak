@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/shenwei322/nak/config"
 	"github.com/shenwei322/nak/region"
 )
 
@@ -64,8 +65,27 @@ func NewServer(endpoint region.Endpoint, manager *region.Manager, logger interfa
 	}
 }
 
-// Serve accepts connections until ctx is cancelled.
+// Inbound protocol names. The values live in config because the region builder needs the
+// same set, and these are aliases so callers keep reading socks.ModeHTTP.
+const (
+	ModeSocks = config.ListenerSocks
+	ModeHTTP  = config.ListenerHTTP
+	ModeMixed = config.ListenerMixed
+)
+
+// KnownListenerType reports whether a listener type is one this kernel defines. It forwards
+// to config so there is one list rather than three that can drift apart.
+func KnownListenerType(mode string) bool { return config.KnownListenerType(mode) }
+
+// Serve accepts SOCKS5 connections until ctx is cancelled.
 func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
+	return s.ServeAs(ctx, listener, ModeSocks)
+}
+
+// acceptLoop owns the listener lifecycle so the protocol dispatcher stays a pure choice of
+// handler. Every inbound protocol shares it: shutdown, transient accept failures, and the
+// context watch are not things a second inbound should reimplement.
+func (s *Server) acceptLoop(ctx context.Context, listener net.Listener, handle func(net.Conn)) error {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -89,7 +109,7 @@ func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 			s.logger.Warn("accept failed", "region", s.endpoint.Region, "error", err)
 			continue
 		}
-		go s.handle(conn)
+		go handle(conn)
 	}
 }
 
@@ -139,39 +159,7 @@ func (s *Server) handle(conn net.Conn) {
 		return
 	}
 
-	label, direct := s.routeFor(address)
-	if direct {
-		s.forwardDirect(conn, address)
-		return
-	}
-
-	region, ok := s.manager.RegionByTarget(label)
-	if !ok {
-		s.logger.Warn("rule routed to an unknown region", "target", label, "destination", address)
-		_ = writeReply(conn, replyGeneralFailure)
-		return
-	}
-
-	connectCtx, cancel := context.WithTimeout(context.Background(), connectTimeout)
-	upstream, node, err := s.manager.Acquire(connectCtx, region, address)
-	cancel()
-	if err != nil {
-		s.logger.Warn("region could not reach destination", "region", region.Name, "destination", address, "error", err)
-		_ = writeReply(conn, replyHostUnreachable)
-		return
-	}
-	defer s.manager.Release(region)
-	defer upstream.Close()
-
-	if err := writeReply(conn, replySucceeded); err != nil {
-		return
-	}
-
-	slot := s.manager.BeginConnection(region.Name, node, address)
-	defer s.manager.FinishConnection(slot)
-
-	s.logger.Debug("forwarding", "region", region.Name, "node", node, "destination", address)
-	relayWithIdleTimeout(s.limit(conn), upstream, s.idleTimeout, s.manager.Traffic())
+	s.forwardRouted(conn, address, socksReply{conn})
 }
 
 // routeFor resolves the region for a destination. It sits outside handle so the
@@ -198,19 +186,19 @@ const directNode = "DIRECT"
 // forwardDirect dials the destination from this host. Only the full build can
 // reach it, and only through a rule whose target is DIRECT: the lite build has no
 // router, so a listener can never forward without a region.
-func (s *Server) forwardDirect(conn net.Conn, address string) {
+func (s *Server) forwardDirect(conn net.Conn, address string, reply replyWriter) {
 	connectCtx, cancel := context.WithTimeout(context.Background(), connectTimeout)
 	defer cancel()
 
 	upstream, err := (&net.Dialer{}).DialContext(connectCtx, "tcp", address)
 	if err != nil {
 		s.logger.Warn("direct dial failed", "destination", address, "error", err)
-		_ = writeReply(conn, replyHostUnreachable)
+		_ = reply.failed()
 		return
 	}
 	defer upstream.Close()
 
-	if err := writeReply(conn, replySucceeded); err != nil {
+	if err := reply.connected(); err != nil {
 		return
 	}
 
@@ -218,6 +206,61 @@ func (s *Server) forwardDirect(conn net.Conn, address string) {
 	defer s.manager.FinishConnection(slot)
 
 	s.logger.Debug("forwarding direct", "destination", address)
+	relayWithIdleTimeout(s.limit(conn), upstream, s.idleTimeout, s.manager.Traffic())
+}
+
+// replyWriter answers the client once the outcome is known. The two inbound protocols say
+// the same three things in different vocabularies — a status byte or a status line — so the
+// forward path takes this instead of branching on which inbound it is serving.
+type replyWriter interface {
+	connected() error
+	failed() error
+	notAllowed() error
+}
+
+// socksReply answers in SOCKS5 reply codes.
+type socksReply struct{ conn net.Conn }
+
+func (r socksReply) connected() error  { return writeReply(r.conn, replySucceeded) }
+func (r socksReply) failed() error     { return writeReply(r.conn, replyHostUnreachable) }
+func (r socksReply) notAllowed() error { return writeReply(r.conn, replyNotAllowed) }
+
+// forwardRouted resolves the destination, dials it through the region the rules chose, and
+// relays. Both inbound protocols reach the same upstream through here: what differs is only
+// how the client is told the outcome.
+func (s *Server) forwardRouted(conn net.Conn, address string, reply replyWriter) {
+	label, direct := s.routeFor(address)
+	if direct {
+		s.forwardDirect(conn, address, reply)
+		return
+	}
+
+	region, ok := s.manager.RegionByTarget(label)
+	if !ok {
+		s.logger.Warn("rule routed to an unknown region", "target", label, "destination", address)
+		_ = reply.failed()
+		return
+	}
+
+	connectCtx, cancel := context.WithTimeout(context.Background(), connectTimeout)
+	upstream, node, err := s.manager.Acquire(connectCtx, region, address)
+	cancel()
+	if err != nil {
+		s.logger.Warn("region could not reach destination", "region", region.Name, "destination", address, "error", err)
+		_ = reply.failed()
+		return
+	}
+	defer s.manager.Release(region)
+	defer upstream.Close()
+
+	if err := reply.connected(); err != nil {
+		return
+	}
+
+	slot := s.manager.BeginConnection(region.Name, node, address)
+	defer s.manager.FinishConnection(slot)
+
+	s.logger.Debug("forwarding", "region", region.Name, "node", node, "destination", address)
 	relayWithIdleTimeout(s.limit(conn), upstream, s.idleTimeout, s.manager.Traffic())
 }
 
