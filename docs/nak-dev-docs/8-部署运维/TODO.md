@@ -48,11 +48,12 @@
 |---|---|---|
 | unit 与 override 的读写冲突（P1） | 已修 | `913e8ac`；`nak.service` 有 `ReadWritePaths=/opt/nak`，`unit_check.py` 核对覆盖 |
 | `/configs.listeners` 的键大小写（P3） | **永久保留，不是待办** | `Endpoint` 无 json tag，大写键是 new-api 已解析的契约；改动要连 `contract_check.py`、`new-api对接契约.md` 与 new-api 一起改 |
-| 内存明细对齐（P1） | 已重采，数字已被后续轮次刷新 | 当前 9.16 / 14.70 MB、开发机 11.6/13.1 空闲与 14.3/15.9 并发，见 `内存足迹.md` |
-| ADR-010 的 B5（xhttp / 原生 QUIC） | **已完成** | `proxy/xhttp.go` 驱动 Xray 自己的 `ListenXH`；`proxy/quic.go` 驱动 sing-box 的 `v2rayquic`。full 14.70 MB |
+| 内存明细对齐（P1） | 已重采，数字已被后续轮次刷新 | 当前 9.16 / 14.71 MB、开发机 11.6/13.1 空闲与 14.3/15.9 并发，见 `内存足迹.md` |
+| ADR-010 的 B5（xhttp / 原生 QUIC） | **已完成** | `proxy/xhttp.go` 驱动 Xray 自己的 `ListenXH`；`proxy/quic.go` 驱动 sing-box 的 `v2rayquic`。full 14.71 MB |
 | ADR-010 的 B6（AnyTLS / Hysteria2） | **已完成** | `proxy/anytls.go` 用 `session.NewClient`，测试驱动 anytls 库的 `NewServerSession`；`proxy/hysteria2.go` 驱动 `apernet/hysteria` 的 `hysserver.NewServer`，另有错密码用例 |
 | 「AnyTLS 留待有真实服务端时再做」（原第 6 条） | **前提不成立，已推翻** | 该库自己就导出 `proxy/session.NewServerSession`，测试一直在用它。`go.mod` 的 `replace anytls => github.com/anytls/anytls-go v0.0.13` 是引入方式，不是障碍 |
 | quota 可观测（P2） | 已完成 | `/traffic` 返回 `listeners` 数组，每项 `port`/`used`/`limit`；无配额时 `limit` 为 0，控制器未接监听器信息时该键整个不出现 |
+| VMess 协议内 UDP（原 ADR-010 B3 的唯一缺口） | **已完成** | `proxy/vmess_udp.go` 用 `Client.DialPacketConn`，destination 绑进请求头（每目标一条隧道，`UDPDialerTo`）。验证：Xray 的 `ServerSession.DecodeRequestHeader` 读出 `RequestCommandUDP` 与 `udp:` 前缀的目标；反转「改成 DialConn」测试变红。**同时挖出并修掉一个既有缺陷**：`vless_udp.go` 多写了一个空 datagram，注释称「库会丢弃首次写的 payload」，实际 `PacketConn.Write` 照常写出 payload，而 `DialPacketConn` 已自行 `Write(nil)`，于是每条 vless 隧道前面都多一个零长包。由 `TestVLESSExchangeSendsTheHeaderDatagramThenThePayload` 按 datagram 序列断言暴露；回退修复则该测试红 |
 
 ## 修订记录
 

@@ -30,7 +30,7 @@
 
 | | nak | mihomo | 比值 |
 | --- | --- | --- | --- |
-| 二进制（linux/amd64） | 9.16 / 14.70 MB（lite / full） | 59.10 MB | 小 6.4 倍 |
+| 二进制（linux/amd64） | 9.16 / 14.71 MB（lite / full） | 59.10 MB | 小 6.4 倍 |
 | 空闲 RSS（部署机，VmRSS 口径） | 19.6 MB | 94.6 MB | 少 4.8 倍 |
 | 空闲 RSS（开发机复测，WorkingSet 口径） | 11.6 / 13.1 MB（lite / full） | — | — |
 | 空闲线程（部署机） | 8 | 8 | 持平 |
@@ -38,14 +38,14 @@
 | 32 线程持续建连 4 秒（开发机复测，WorkingSet 口径） | 14.2 / 15.6 MB（lite / full） | — | — |
 | 160 条同时存活的中继（开发机复测，WorkingSet 口径） | 14.3 / 15.5 MB（lite / full） | — | — |
 
-9.16 MB 是默认构建，14.70 MB 是 `-tags full`。ADR-009 补的能力里有两组重依赖：uTLS（REALITY 与 ClientHello 指纹，1.44 MB，因为它 fork 了整份 `crypto/tls`）和 h2/grpc 传输（0.40 MB，连同它拉进来的 `x/net/idna`）。ADR-010 之后 full 又增加了协议与传输，其中最大的一笔是 hysteria2（+2.09 MB，它需要 `apernet/quic-go` 这个 fork）。这些都不进 lite。
+9.16 MB 是默认构建，14.71 MB 是 `-tags full`。ADR-009 补的能力里有两组重依赖：uTLS（REALITY 与 ClientHello 指纹，1.44 MB，因为它 fork 了整份 `crypto/tls`）和 h2/grpc 传输（0.40 MB，连同它拉进来的 `x/net/idna`）。ADR-010 之后 full 又增加了协议与传输，其中最大的一笔是 hysteria2（+2.09 MB，它需要 `apernet/quic-go` 这个 fork）。这些都不进 lite。
 
 下表的体积都是 `linux/amd64`、`CGO_ENABLED=0`、`-trimpath -ldflags "-s -w"`。换平台会变：同一份代码原生构建 `windows/amd64` 是 9.38 MB，因为链接进去的运行时不同。
 
 | 构建 | 二进制（linux/amd64） | 能力 |
 | --- | --- | --- |
 | 默认 | 9.16 MB | socks5、http、vmess、vless、tuic、trojan，跑在 tcp、ws、httpupgrade |
-| `-tags full` | 14.70 MB | 再加 shadowsocks（含 2022）、ssh、hysteria2、anytls；传输再加 h2、grpc、REALITY、ClientHello 指纹、xhttp、quic；入站再加 http 与 mixed；以及 UDP 中继、规则引擎、DNS 解析、规则集、订阅自动更新、`/panel`、限速与配额 |
+| `-tags full` | 14.71 MB | 再加 shadowsocks（含 2022）、ssh、hysteria2、anytls；传输再加 h2、grpc、REALITY、ClientHello 指纹、xhttp、quic；入站再加 http 与 mixed；以及 UDP 中继、规则引擎、DNS 解析、规则集、订阅自动更新、`/panel`、限速与配额 |
 
 默认构建遇到 full 专属的能力时按名拒绝并点名 `-tags full`，而不是静默降级：REALITY 节点、shadowsocks 节点、xhttp 或 quic 传输都会在载入时报错。`client-fingerprint` 或 `disable-sni` 只在首次出现时告警一次——指纹是伪装，缺了握手仍能完成；REALITY 缺了，服务端会直接拒绝。
 
@@ -157,7 +157,7 @@ nak -version             # 打印版本
 
 ```sh
 ./build.sh                                   # linux/amd64，默认构建 9.16 MB
-TAGS=full ./build.sh                         # 全部能力，14.70 MB
+TAGS=full ./build.sh                         # 全部能力，14.71 MB
 TARGET_OS=linux TARGET_ARCH=amd64 ./build.sh  # 交叉编译
 ```
 
@@ -223,7 +223,7 @@ Both kernels were measured on the same host (1.6 GB, Shanghai), which also runs 
 
 | | nak | mihomo | ratio |
 | --- | --- | --- | --- |
-| Binary (linux/amd64) | 9.16 / 14.70 MB (lite / full) | 59.10 MB | 6.4× smaller |
+| Binary (linux/amd64) | 9.16 / 14.71 MB (lite / full) | 59.10 MB | 6.4× smaller |
 | Idle RSS (deployment host, VmRSS) | 19.6 MB | 94.6 MB | 4.8× less |
 | Idle RSS (dev host, WorkingSet) | 11.6 / 13.1 MB (lite / full) | — | — |
 | Threads idle (deployment host) | 8 | 8 | equal |
@@ -231,14 +231,14 @@ Both kernels were measured on the same host (1.6 GB, Shanghai), which also runs 
 | 32 threads dialling for 4 s (dev host, WorkingSet) | 14.2 / 15.6 MB (lite / full) | — | — |
 | 160 concurrent live relays (dev host, WorkingSet) | 14.3 / 15.5 MB (lite / full) | — | — |
 
-9.16 MB is the default build and 14.70 MB is `-tags full`. Two of the capabilities ADR-009 added carry heavy dependencies: uTLS (REALITY and ClientHello fingerprints, 1.44 MB, because it forks all of `crypto/tls`) and the h2/grpc transports (0.40 MB, together with the `x/net/idna` they pull in). After ADR-010 the full build gained more protocols and transports, the largest being hysteria2 at +2.09 MB because it needs the `apernet/quic-go` fork. None of that reaches lite.
+9.16 MB is the default build and 14.71 MB is `-tags full`. Two of the capabilities ADR-009 added carry heavy dependencies: uTLS (REALITY and ClientHello fingerprints, 1.44 MB, because it forks all of `crypto/tls`) and the h2/grpc transports (0.40 MB, together with the `x/net/idna` they pull in). After ADR-010 the full build gained more protocols and transports, the largest being hysteria2 at +2.09 MB because it needs the `apernet/quic-go` fork. None of that reaches lite.
 
 Every size below is `linux/amd64` with `CGO_ENABLED=0` and `-trimpath -ldflags "-s -w"`. Another platform gives another number: a native `windows/amd64` build of the same code is 9.38 MB, because a different runtime is linked in.
 
 | Build | Binary (linux/amd64) | Capabilities |
 | --- | --- | --- |
 | default | 9.16 MB | socks5, http, vmess, vless, tuic, trojan over tcp, ws, httpupgrade |
-| `-tags full` | 14.70 MB | adds shadowsocks (incl. 2022), ssh, hysteria2, anytls; transports h2, grpc, REALITY, ClientHello fingerprints, xhttp, quic; http and mixed inbounds; plus UDP relay, rules, rule sets, DNS, subscription refresh, `/panel`, rate limits and quota |
+| `-tags full` | 14.71 MB | adds shadowsocks (incl. 2022), ssh, hysteria2, anytls; transports h2, grpc, REALITY, ClientHello fingerprints, xhttp, quic; http and mixed inbounds; plus UDP relay, rules, rule sets, DNS, subscription refresh, `/panel`, rate limits and quota |
 
 A REALITY node in the default build is refused at load time and skipped. A `client-fingerprint` or `disable-sni` node is warned about once: a fingerprint is disguise, so the handshake still completes without it, while a REALITY server rejects a ClientHello it did not seal.
 
@@ -350,7 +350,7 @@ Menu edits go through the parsed YAML tree, not through this kernel's own config
 
 ```sh
 ./build.sh                                   # linux/amd64, default build 9.16 MB
-TAGS=full ./build.sh                         # every capability, 14.70 MB
+TAGS=full ./build.sh                         # every capability, 14.71 MB
 TARGET_OS=linux TARGET_ARCH=amd64 ./build.sh  # cross-compile
 ```
 

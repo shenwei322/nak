@@ -67,12 +67,10 @@ func (h *recordingHandler) NewPacketConnection(ctx context.Context, conn N.Packe
 		copy(payload, buffer.Bytes())
 		buffer.Release()
 
-		// The tunnel's first datagram is the empty one that carries the request header.
-		// Recording it would make every assertion below compare against the wrong value.
-		if len(payload) == 0 {
-			continue
-		}
-
+		// An empty datagram is a real event, not noise to filter out: it is a payload of
+		// zero length that the peer has to interpret. Recording it is how the test below
+		// counts them, which is the only way to tell "the header needs an empty write"
+		// from "the handshake already happened and this is a stray packet".
 		select {
 		case h.messages <- payload:
 			h.targets <- source.String()
@@ -148,12 +146,21 @@ func TestVLESSExchangeUDPWithRealServer(t *testing.T) {
 	payload := []byte("udp through vless")
 	require.NoError(t, conn.WriteTo(payload, destination))
 
+	// The first datagram is the empty one carrying the request header; the payload follows.
 	select {
-	case received := <-handler.messages:
-		assert.Equal(t, string(payload), string(received),
-			"the server read a different payload; the framing is wrong")
-		assert.Equal(t, destination, <-handler.targets,
-			"the server read a different destination; the request header is wrong")
+	case first := <-handler.messages:
+		<-handler.targets
+		require.Empty(t, first, "the first datagram carries the request header")
+
+		select {
+		case received := <-handler.messages:
+			assert.Equal(t, string(payload), string(received),
+				"the server read a different payload; the framing is wrong")
+			assert.Equal(t, destination, <-handler.targets,
+				"the server read a different destination; the request header is wrong")
+		case <-time.After(5 * time.Second):
+			t.Fatal("the payload never arrived behind the header datagram")
+		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the server received nothing; the request header or handshake is wrong")
 	}

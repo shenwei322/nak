@@ -266,9 +266,10 @@ func (m *Manager) AcquireUDP(ctx context.Context, region *Region, address string
 		if !ok {
 			continue
 		}
-		// vless binds the destination into its request header, so it needs the
-		// per-target form; socks5 and trojan name the destination in every datagram
-		// and use the plain form.
+		// vless and vmess bind the destination into their request header, so they need
+		// the per-target form; socks5 and trojan name the destination in every datagram
+		// and use the plain form. Checking the interface rather than the protocol name
+		// keeps this from needing an edit every time a protocol gains UDP.
 		if targetDialer, ok := dialer.(proxy.UDPDialerTo); ok {
 			attemptCtx, cancel := context.WithTimeout(ctx, attemptBudget)
 			conn, err := targetDialer.DialUDPTo(attemptCtx, address)
