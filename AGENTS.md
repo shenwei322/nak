@@ -224,6 +224,7 @@ Each of these was a real way the menu could mislead or break a deployment:
 - **lite 解析但不消费的键必须告警**：规则、订阅、DNS 三处都有对应 Warn，由
   `router_lite_test.go` 钉住。ADR-010 对 DNS 许过「启动时告警一次」，此前实现里没有，
   profile 写了 `dns:` 段会静默——这类承诺要么有测试要么会漂
+- **矩阵的性能表会漂，而且漂的方向是低估**：它写着 9.20 / 12.13 MB 两轮之后真实数字是 9.16 / 14.66，full 的空闲 RSS 格子里填的还是 lite 部署机的 29.7 MB。`matrix_check.py` 现在自己构建两种二进制比对，0.01 MB 的偏差也报。同一段「出站协议」还留着「Hysteria2 与 AnyTLS 未做」，而它上面两行标着 ✓ 真对端——**表内自相矛盾时，检查只核对有注册表支撑的那一列，其余靠人读**
 - **`mixed-port` 不被读取**：`testdata/e2e.yaml` 里有 `mixed-port: 7890`，但内核从不解析它——
   Clash 兼容 profile 只读本内核用到的键（§1）。所以该端口既不 bind 也不冲突，别指望它
   去改监听端口；监听端口只来自 `listeners` 与 region 组名（ADR-002）

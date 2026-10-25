@@ -21,6 +21,8 @@ import os
 import re
 import sys
 
+import readme_check
+
 REPO = os.path.dirname(os.path.abspath(__file__))
 ADR = os.path.join(REPO, "docs", "nak-dev-docs", "1-决策记录",
                    "ADR-010-双轨发行与scope扩展.md")
@@ -204,6 +206,40 @@ def check_adr_batches(failures):
                 "either it was done and the row needs rewording, or the gap was lost")
 
 
+def performance_sizes():
+    """Read the binary sizes the matrix claims, and the sizes the tree actually produces.
+
+    The performance table carried 9.20 and 12.13 MB for two rounds after the real numbers
+    became 9.16 and 14.66. Nothing caught it because nothing built the kernel: readme_check
+    compares the README against the build, but this file is not the README.
+    """
+    with open(MATRIX, "r", encoding="utf-8") as handle:
+        text = handle.read()
+    match = re.search(r"\| 二进制 \| ([0-9.]+) MB \| ([0-9.]+) MB \|", text)
+    if not match:
+        return None, None, text
+    return match.group(1), match.group(2), text
+
+
+def check_performance_sizes(failures):
+    claimed_lite, claimed_full, _ = performance_sizes()
+    if claimed_lite is None:
+        failures.append("功能差距矩阵: the performance table lost its binary row")
+        return
+    try:
+        actual_lite = readme_check.build_size(None)
+        actual_full = readme_check.build_size("full")
+    except Exception as error:  # noqa: BLE001 - a build failure is a failure to report
+        failures.append(f"功能差距矩阵: could not build the kernel to check sizes: {error}")
+        return
+    if claimed_lite != actual_lite:
+        failures.append(
+            f"功能差距矩阵: binary row says lite {claimed_lite} MB, the build is {actual_lite} MB")
+    if claimed_full != actual_full:
+        failures.append(
+            f"功能差距矩阵: binary row says full {claimed_full} MB, the build is {actual_full} MB")
+
+
 def main():
     types = canonical(registered_types())
     rows = matrix_rows()
@@ -261,6 +297,7 @@ def main():
     # checked mechanically is that they keep their shape and that no row leaves its
     # explanation blank.
     check_adr_batches(failures)
+    check_performance_sizes(failures)
 
     tables = table_shapes()
     checked_rows = 0
@@ -292,6 +329,8 @@ def main():
 
     print(f"PASS: {len(rows)} rows, {len(claimed)} supported types, all consistent with proxy.Build")
     print(f"      {len(adr_batch_rows())} ADR-010 batches, every verdict matches the tree")
+    lite_mb, full_mb, _ = performance_sizes()
+    print(f"      binary row matches the build: lite {lite_mb} MB, full {full_mb} MB")
     print(f"      {len(tables)} tables, {checked_rows} rows, every cell count and trailing note intact")
     print("registered: " + ", ".join(sorted(types)))
     return 0
