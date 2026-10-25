@@ -82,6 +82,10 @@ python readme_check.py
 #   readme_check.py 核对 README 的数字与构建一致：两种构建的体积、徽章、go 指令，
 #   以及每个注册的协议是否出现在两种语言的构建表里。改体积、改协议或改徽章必跑
 
+python measure_check.py
+#   measure_check.py 核对 measure-local.py 的读数口径：/proc 解析、平台分派、每行读数
+#   都带 VmRSS/WorkingSet 标签。改测量脚本必跑（两套口径不能直接比，标签是唯一防线）
+
 python matrix_check.py
 #   matrix_check.py 核对 功能差距矩阵：协议列与 proxy.Build 的注册表双向一致，且六张表
 #   列数对得上表头、每行最后一列非空（空白的差异读起来像疏漏而不是取舍）。改表必跑
@@ -98,6 +102,11 @@ go build -tags full -o nak-full.exe . && python subscription_check.py
 python scripts/throughput_check.py
 #   throughput_check.py 同机对比直连与经内核的 32 MB 上送：耗时不得超过直连的 3 倍。
 #   只测 loopback + DIRECT 的转发开销，不代表带上游节点的端到端速度
+
+python scripts/measure-local.py nak-test.exe && python scripts/measure-local.py nak-full.exe
+#   measure-local.py 起内核、打 32 并发、采样三次。Linux 读 /proc/<pid>/status 的 VmRSS，
+#   Windows 读 WorkingSet64——两套口径不可直接比较，每行读数都带标签。CI 在 Linux 上跑，
+#   那是 VmRSS 分支唯一的真实执行处；本地 Windows 只能验证另一支
 
 python scripts/stress_check.py nak-test.exe && python scripts/stress_check.py nak-full.exe
 #   stress_check.py 默认四轮共 160 连接；带参数可打稳态（如 10 100 = 一千条）。
@@ -158,7 +167,7 @@ Each of these was a real way the menu could mislead or break a deployment:
 
 ### 内存纪律（本仓库的第一公约）
 
-数字是验收标准：二进制 9.16 MB（默认构建；`-tags full` 为 14.66 MB）、空闲 RSS 19.6 MB、40 并发中继 29.7 MB（对照 mihomo 59.1/94.6，同机 `/proc/<pid>/status` 口径）。systemd 的 `GOMEMLIMIT=48MiB`、`MemoryHigh=64M`、`MemoryMax=128M` 依据这组数字设定。**任何新功能/新依赖合入前同法重测**（`scripts/measure-local.py` / `measure-live.sh`），README 与 docs/nak-dev-docs/2-架构设计/内存足迹 的表同步更新。
+数字是验收标准：二进制 9.16 MB（默认构建；`-tags full` 为 14.66 MB）、空闲 RSS 19.6 MB、40 并发中继 29.7 MB（对照 mihomo 59.1/94.6，同机 `/proc/<pid>/status` 口径）。开发机复测（WorkingSet 口径，**与前者不可直接比较**）：空闲 11.6 / 13.1 MB、32 并发 14.3 / 15.9 MB。systemd 的 `GOMEMLIMIT=48MiB`、`MemoryHigh=64M`、`MemoryMax=128M` 依据这组数字设定。**任何新功能/新依赖合入前同法重测**（`scripts/measure-local.py` / `measure-live.sh`），README 与 docs/nak-dev-docs/2-架构设计/内存足迹 的表同步更新。
 
 ### Region 契约（ADR-002）
 
@@ -208,6 +217,9 @@ Each of these was a real way the menu could mislead or break a deployment:
 - **两个 quic-go 同时在依赖树里**：TUIC 用官方的 `quic-go/quic-go`，hysteria2 用 `apernet/quic-go`（fork，只有这个 fork 才有 hysteria 需要的拥塞控制接口）。两者不冲突，但链进 full 构建后体积多出约 2 MB，是单笔最大的依赖成本。lite 完全不链接它们。
 - **quic 传输的测试靠 sing-box 的 `with_quic` 构建标签**：`transport/v2rayquic` 整个包都在该标签下，不带它测试连符号都看不到。CI 因此跑三种组合（无标签 / `full` / `full with_quic`），少跑一种等于这组测试不存在
 - **anytls 靠 `replace` 才能引入**：该库的 `go.mod` 声明 `module anytls`，而仓库在 `github.com/anytls/anytls-go`。`anytls` 首段没有小数点，不是合法模块路径，所以 `go get github.com/anytls/anytls-go` 直接失败。go.mod 里的 `replace anytls => github.com/anytls/anytls-go v0.0.13` 是唯一入口，删掉它构建立刻断。
+- **`mixed-port` 不被读取**：`testdata/e2e.yaml` 里有 `mixed-port: 7890`，但内核从不解析它——
+  Clash 兼容 profile 只读本内核用到的键（§1）。所以该端口既不 bind 也不冲突，别指望它
+  去改监听端口；监听端口只来自 `listeners` 与 region 组名（ADR-002）
 - **README.md 是对外门面，而它会漂**：三轮之前它写着 9.21 MB 与 12.53 MB，徽章把体积存成字面量所以重跑生成器也只是复制旧值。`readme_check.py` 现在构建两种二进制、读徽章、读 go.mod、读注册表，逐项比对；改数字或改协议后跑它，别靠眼睛
 
 ---

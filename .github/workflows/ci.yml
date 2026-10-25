@@ -72,7 +72,8 @@ jobs:
       - name: documentation, unit, matrix and the workflow itself
         run: |
           python3 docs_check.py
-python3 readme_check.py
+          python3 readme_check.py
+          python3 measure_check.py
           python3 ci_check.py
           python3 unit_check.py
           python3 matrix_check.py
@@ -94,6 +95,14 @@ python3 readme_check.py
 
       - name: throughput
         run: python3 scripts/throughput_check.py
+
+      # This is the only place the VmRSS branch of measure-local.py runs for real. It
+      # prints the numbers the footprint doc quotes for Linux, so a runner reading is what
+      # keeps that column honest between deployments.
+      - name: memory measurement
+        run: |
+          python3 scripts/measure-local.py nak-test.exe
+          python3 scripts/measure-local.py nak-full.exe
 
       - name: memory
         run: |
