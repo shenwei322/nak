@@ -9,21 +9,24 @@
 
 ## 活跃待办
 
-1. **VMess 仍然没有一次成功握手**（P2）。这是矩阵「验证」列里唯一一个「单元」级的出站协议，
-   也是 full 构建里唯一没有第三方对端证明能通的协议。
+1. **VMess 的完整往返仍未验**（P3，已从 P2 降级）。这一格本轮动了：
+   `proxy/vmess_server_test.go` 现在用 Xray 自己的 `encoding.ServerSession` 解我们客户端写的
+   请求头与 body 流——认证、目标地址（`example.com:443`）、四种 cipher（auto / aes-128-gcm /
+   chacha20-poly1305 / none）都验过，错误 uuid 会被拒。矩阵的验证列因此从「单元」升到
+   **「真对端（解码层）」**，一个新增的中间档。
 
-   卡点具体：`metacubex/sing-vmess` 只导出低层 reader/writer，不导出服务端；`sing-trojan`
-   仓库不存在；自己写一个服务端只能验证自洽，与「自建制」同级，证明力还不如现在。
+   仍未做到的两件事，都说清楚而不是含糊过去：
+   - **完整 xray inbound 起不来**。`StartInstance` 的 inbound 管理器在这个测试二进制里绑不上
+     任何端口（试过 19100–19139、19310–19349 两段，全部 `bind: Only one usage of each socket
+     address`），而同进程里 `internet.ListenSystem` 绑同一个端口正常，`netstat` 也显示该段没有
+     监听。`inbound.Handler` 不导出实际绑定端口，没法再往里定位。这条路需要先在 xray 那边找到
+     原因，不是靠改测试能绕的
+   - **body 的完整往返没做**。sing-vmess 的客户端 `DialConn` 发完 body 不等响应头，而服务端要
+     先写 AEAD 响应头；两边次序对不上，`net.Pipe` 会死锁，真 TCP 上则连接被对端中止。现在的测试
+     只验证 `DecodeRequestBody` 接受该流，不验证字节流走通
 
-   三条出路，按代价排序：
-   - 找一个公开的 VMess 测试端点（需要能长期访问的凭据，不适合放进 CI）
-   - 用 Xray-core 起一个 VMess 入站。xray-core 确实在测试依赖里，但目前只为 xhttp 引入了
-     `transport/internet/splithttp`（`proxy/xhttp_test.go` 驱动它的 `ListenXH`），
-     没有引入任何服务端 fixture 包。要走这条路得先确认哪个包能起 VMess 服务端，
-     再照 xhttp 的手法接进来
-   - 保持「单元」标注不动，在矩阵里说明这是刻意的诚实标注
-
-   当前选第三条。要动它先确认前两条里有可行的。
+   剩下的出路没变：找一个公开 VMess 端点（凭据不适合进 CI），或先解决上面的 inbound 绑定问题。
+   在那之前，矩阵里「真对端（解码层）」是对当前证据最准确的描述。
 
 2. **部署机口径的 RSS 仍未采**（P2）。`内存足迹.md` 里 19.6 / 29.7 MB 来自部署机
    `/proc/<pid>/status` 的 `VmRSS`，但那台机器跑的是 **lite**（`nak.service` 的

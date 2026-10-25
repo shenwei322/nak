@@ -305,10 +305,14 @@ def main():
     for row in rows:
         if row["full"] != "✓" and row["lite"] != "✓":
             continue
-        if row["verified"] not in ("真对端", "自建制", "单元", "无"):
+        # 真对端 means a third-party server completed a real exchange. 真对端（解码层） means a
+        # third-party implementation decoded what the client wrote without the exchange
+        # completing end to end: a real check of wire format and authentication, short of a
+        # working tunnel. Collapsing the two would either overstate VMess or understate it.
+        if row["verified"] not in ("真对端", "真对端（解码层）", "自建制", "单元", "无"):
             failures.append(
                 f"{row['protocol']}: verification column reads {row['verified']!r}, which is not "
-                "one of 真对端 / 自建制 / 单元 / 无"
+                "one of 真对端 / 真对端（解码层） / 自建制 / 单元 / 无"
             )
         if row["verified"] == "无":
             failures.append(
