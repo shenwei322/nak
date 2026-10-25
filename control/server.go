@@ -233,11 +233,14 @@ func (s *Server) handleConnections(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"connections": s.manager.Connections()})
 }
 
-// ListenerStats is one listener's quota view.
+// ListenerStats is one listener's quota and rate view. Rate is the configured ceiling in
+// bytes per second and stays zero when the listener has none, which is also what Limit
+// does for a listener without a quota.
 type ListenerStats struct {
 	Port  int
 	Used  int64
 	Limit int64
+	Rate  float64
 }
 
 // SetListenerStats lets the controller report per-listener quotas. It takes a function
@@ -269,6 +272,7 @@ func (s *Server) handleTraffic(w http.ResponseWriter, r *http.Request) {
 				"port":  entry.Port,
 				"used":  entry.Used,
 				"limit": entry.Limit,
+				"rate":  entry.Rate,
 			})
 		}
 		payload["listeners"] = usage

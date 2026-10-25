@@ -240,6 +240,35 @@ def check_performance_sizes(failures):
             f"功能差距矩阵: binary row says full {claimed_full} MB, the build is {actual_full} MB")
 
 
+def check_endpoint_list(failures):
+    """The ops table names the control endpoints. Check them against the mux.
+
+    It listed six of twelve, so /version, /nodes/select, /regions/members and /panel were
+    documented nowhere outside the API reference. A reader deciding whether this kernel can
+    answer a question would conclude it cannot.
+    """
+    with open(MATRIX, "r", encoding="utf-8") as handle:
+        text = handle.read()
+    match = re.search(r"\| 控制端点（读） \|[^|]*\|[^|]*\|[^|]*\|[^|]*\| ([^|]+) \|", text)
+    if not match:
+        failures.append("功能差距矩阵: the read-endpoint row is gone")
+        return
+    named = set(re.findall(r"`(/[a-z/]*)`", match.group(1)))
+
+    with open(os.path.join(REPO, "control", "server.go"), "r", encoding="utf-8") as handle:
+        source = handle.read()
+    registered = set(re.findall(r'mux\.HandleFunc\("([^"]+)"', source))
+    # The bare "/" handler is the catch-all 404; it is not an endpoint worth naming.
+    registered.discard("/")
+
+    for missing in sorted(registered - named):
+        failures.append(
+            f"功能差距矩阵: control/server.go registers {missing!r} but the ops table omits it")
+    for extra in sorted(named - registered):
+        failures.append(
+            f"功能差距矩阵: the ops table names {extra!r}, which control/server.go does not register")
+
+
 def main():
     types = canonical(registered_types())
     rows = matrix_rows()
@@ -298,6 +327,7 @@ def main():
     # explanation blank.
     check_adr_batches(failures)
     check_performance_sizes(failures)
+    check_endpoint_list(failures)
 
     tables = table_shapes()
     checked_rows = 0
@@ -331,6 +361,7 @@ def main():
     print(f"      {len(adr_batch_rows())} ADR-010 batches, every verdict matches the tree")
     lite_mb, full_mb, _ = performance_sizes()
     print(f"      binary row matches the build: lite {lite_mb} MB, full {full_mb} MB")
+    print(f"      every control endpoint in the ops table matches the mux")
     print(f"      {len(tables)} tables, {checked_rows} rows, every cell count and trailing note intact")
     print("registered: " + ", ".join(sorted(types)))
     return 0

@@ -207,7 +207,9 @@ func run(configPath string) error {
 				stats := make([]control.ListenerStats, 0, len(order))
 				for _, port := range order {
 					used, limit := listenerByPort[port].QuotaUsage()
-					stats = append(stats, control.ListenerStats{Port: port, Used: used, Limit: limit})
+					stats = append(stats, control.ListenerStats{
+						Port: port, Used: used, Limit: limit, Rate: rateLimits[port],
+					})
 				}
 				return stats
 			})
