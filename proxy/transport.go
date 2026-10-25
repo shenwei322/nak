@@ -27,6 +27,12 @@ func dialNodeTransport(ctx context.Context, entry config.ProxyEntry, tlsClient *
 		return dialH2(ctx, entry, tlsClient)
 	case entry.UsesHTTPUpgrade():
 		return dialHTTPUpgrade(ctx, entry, tlsClient)
+	case entry.UsesQUICTransport():
+		dialer, err := newQUICDialer(entry)
+		if err != nil {
+			return nil, err
+		}
+		return dialer.DialContext(ctx, "")
 	case entry.UsesXHTTP():
 		dialer, err := newXHTTPDialer(entry)
 		if err != nil {

@@ -36,7 +36,9 @@ jobs:
         run: go vet ./... && go vet -tags full ./...
 
       - name: test
-        run: go test ./... && go test -tags full ./...
+        run: go test ./... && go test -tags full ./... && go test -tags "full with_quic" ./...
+        # with_quic is sing-box's build tag, not ours: the quic transport test drives
+        # sing-box's own server, and that server does not compile without it.
 
       # The e2e scripts name their binaries with a .exe suffix even on Linux, so the
       # build commands below match what AGENTS.md documents rather than what would be

@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/hex"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"math/big"
@@ -243,4 +244,20 @@ func TestTrojanDialerFailsOnWrongPassword(t *testing.T) {
 	reply := make([]byte, 16)
 	_, err = conn.Read(reply)
 	require.Error(t, err)
+}
+
+// selfSignedPEM returns the same key pair as PEM text. sing-box takes certificates as
+// strings rather than as a tls.Certificate, and generating a second pair would mean the two
+// servers could drift apart.
+func selfSignedPEM(t *testing.T) (certPEM string, keyPEM string) {
+	t.Helper()
+
+	certificate := selfSignedTLS(t)
+
+	certBlock := &pem.Block{Type: "CERTIFICATE", Bytes: certificate.Certificate[0]}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(certificate.PrivateKey)
+	require.NoError(t, err)
+	keyBlock := &pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}
+
+	return string(pem.EncodeToMemory(certBlock)), string(pem.EncodeToMemory(keyBlock))
 }

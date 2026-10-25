@@ -52,6 +52,9 @@ nak — Narrow AI Kernel。窄代理内核：每个出口 region 一个独立 SO
 gofmt -l .            # 必须无输出
 go vet ./...
 go test ./...         # 全绿；region 包 ~10s 是正常的（真实拨号语义）
+go test -tags "full with_quic" ./...
+#   quic 传输的测试驱动 sing-box 自己的服务端，那个服务端带 `with_quic` 构建标签，
+#   所以这组测试只在带上该标签时存在。CI 跑全部三种组合
 ```
 
 行为或契约变更再加（python 脚本对**构建出的二进制**打真实流量）：
@@ -151,7 +154,7 @@ Each of these was a real way the menu could mislead or break a deployment:
 
 ### 内存纪律（本仓库的第一公约）
 
-数字是验收标准：二进制 9.16 MB（默认构建；`-tags full` 为 14.64 MB）、空闲 RSS 19.6 MB、40 并发中继 29.7 MB（对照 mihomo 59.1/94.6，同机 `/proc/<pid>/status` 口径）。systemd 的 `GOMEMLIMIT=48MiB`、`MemoryHigh=64M`、`MemoryMax=128M` 依据这组数字设定。**任何新功能/新依赖合入前同法重测**（`scripts/measure-local.py` / `measure-live.sh`），README 与 docs/nak-dev-docs/2-架构设计/内存足迹 的表同步更新。
+数字是验收标准：二进制 9.16 MB（默认构建；`-tags full` 为 14.66 MB）、空闲 RSS 19.6 MB、40 并发中继 29.7 MB（对照 mihomo 59.1/94.6，同机 `/proc/<pid>/status` 口径）。systemd 的 `GOMEMLIMIT=48MiB`、`MemoryHigh=64M`、`MemoryMax=128M` 依据这组数字设定。**任何新功能/新依赖合入前同法重测**（`scripts/measure-local.py` / `measure-live.sh`），README 与 docs/nak-dev-docs/2-架构设计/内存足迹 的表同步更新。
 
 ### Region 契约（ADR-002）
 
@@ -199,6 +202,7 @@ Each of these was a real way the menu could mislead or break a deployment:
   `Region`/`Port`/`Address`，与 `/proxies` 的小写不一致。new-api 已按大写解析，改名等于让网关读不到端口。
   改它要连 `contract_check.py`、`new-api对接契约.md` 与 new-api 一起改
 - **两个 quic-go 同时在依赖树里**：TUIC 用官方的 `quic-go/quic-go`，hysteria2 用 `apernet/quic-go`（fork，只有这个 fork 才有 hysteria 需要的拥塞控制接口）。两者不冲突，但链进 full 构建后体积多出约 2 MB，是单笔最大的依赖成本。lite 完全不链接它们。
+- **quic 传输的测试靠 sing-box 的 `with_quic` 构建标签**：`transport/v2rayquic` 整个包都在该标签下，不带它测试连符号都看不到。CI 因此跑三种组合（无标签 / `full` / `full with_quic`），少跑一种等于这组测试不存在
 - **anytls 靠 `replace` 才能引入**：该库的 `go.mod` 声明 `module anytls`，而仓库在 `github.com/anytls/anytls-go`。`anytls` 首段没有小数点，不是合法模块路径，所以 `go get github.com/anytls/anytls-go` 直接失败。go.mod 里的 `replace anytls => github.com/anytls/anytls-go v0.0.13` 是唯一入口，删掉它构建立刻断。
 - **README.md 是对外门面**：改动行为后核对 README 的数字表与 Layout 表是否仍然属实
 

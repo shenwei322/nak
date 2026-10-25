@@ -240,6 +240,25 @@ type XHTTPOptions struct {
 	UplinkDataPlacement string `yaml:"uplink-data-placement"`
 }
 
+// QUICALPN returns the ALPN list a quic-transport node asks for.
+func (p ProxyEntry) QUICALPN() []string {
+	if len(p.ALPN) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(p.ALPN))
+	for _, name := range p.ALPN {
+		if trimmed := strings.TrimSpace(name); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+// UsesQUICTransport reports whether the entry's transport is QUIC.
+func (p ProxyEntry) UsesQUICTransport() bool {
+	return strings.EqualFold(strings.TrimSpace(p.Network), "quic")
+}
+
 // UsesXHTTP reports whether the entry's transport is xhttp / splithttp.
 func (p ProxyEntry) UsesXHTTP() bool {
 	network := strings.TrimSpace(p.Network)
