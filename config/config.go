@@ -86,6 +86,8 @@ type ProxyEntry struct {
 	H2Opts *H2Options `yaml:"h2-opts"`
 	// HTTPUpgradeOpts describes the HTTPUpgrade transport.
 	HTTPUpgradeOpts *HTTPUpgradeOptions `yaml:"httpupgrade-opts"`
+	// XHTTPOpts describes the xhttp / splithttp transport.
+	XHTTPOpts *XHTTPOptions `yaml:"xhttp-opts"`
 	// RealityOpts enables the REALITY handshake. It needs a client fingerprint
 	// to present: a REALITY server rejects a bare Go ClientHello.
 	RealityOpts *RealityOptions `yaml:"reality-opts"`
@@ -224,6 +226,50 @@ func ensureLeadingSlash(path string) string {
 		return path
 	}
 	return "/" + path
+}
+
+// XHTTPOptions describes the xhttp (splithttp) transport. Only the default shape is
+// implemented: packet-up uploads with a streamed download, session and sequence in the
+// path, payload in the body. The remaining keys are parsed so a profile that selects a
+// different shape is refused by name instead of being silently mistranslated.
+type XHTTPOptions struct {
+	Path string `yaml:"path"`
+	Host string `yaml:"host"`
+	Mode string `yaml:"mode"`
+	// UplinkDataPlacement moves the payload out of the POST body.
+	UplinkDataPlacement string `yaml:"uplink-data-placement"`
+}
+
+// UsesXHTTP reports whether the entry's transport is xhttp / splithttp.
+func (p ProxyEntry) UsesXHTTP() bool {
+	network := strings.TrimSpace(p.Network)
+	return strings.EqualFold(network, "xhttp") || strings.EqualFold(network, "splithttp")
+}
+
+// XHTTPPath returns the request path, defaulting to root.
+func (p ProxyEntry) XHTTPPath() string {
+	if p.XHTTPOpts != nil {
+		if path := strings.TrimSpace(p.XHTTPOpts.Path); path != "" {
+			return ensureLeadingSlash(path)
+		}
+	}
+	return "/"
+}
+
+// XHTTPMode returns the configured mode, empty when the profile leaves it to the server.
+func (p ProxyEntry) XHTTPMode() string {
+	if p.XHTTPOpts == nil {
+		return ""
+	}
+	return p.XHTTPOpts.Mode
+}
+
+// XHTTPUplinkDataPlacement returns where the upload payload goes, empty meaning body.
+func (p ProxyEntry) XHTTPUplinkDataPlacement() string {
+	if p.XHTTPOpts == nil {
+		return ""
+	}
+	return p.XHTTPOpts.UplinkDataPlacement
 }
 
 // ProxyGroup is a selector or latency-test group.
