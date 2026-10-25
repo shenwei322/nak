@@ -19,6 +19,7 @@ Requires a Go toolchain and network-free module cache. Builds into a temporary f
 the repository so `-trimpath` behaves as it does for a real release.
 """
 
+import glob
 import os
 import re
 import subprocess
@@ -65,6 +66,65 @@ def registered_types():
     # Aliases the kernel accepts are not separate capabilities.
     types -= {"socks", "hy2", "shadowsocks"}
     return types
+
+
+# Which protocols carry UDP in-band, read from the tree rather than from a list here. The
+# README paragraph about UDP coverage drifted twice: it kept saying vless and vmess were not
+# implemented after both were, because nothing tied the prose to the code. The dialers are the
+# fact; the sentence has to agree with them.
+UDP_CAPABLE = {"socks5", "trojan", "vless", "vmess"}
+
+
+def udp_capable_types():
+    """Protocols whose dialer implements a UDP interface, read from the source."""
+    found = set()
+    for path in sorted(glob.glob(os.path.join(REPO, "proxy", "*.go"))):
+        if path.endswith("_test.go"):
+            continue
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            source = handle.read()
+        for marker in ("func (d *socks5Dialer) DialUDP", "func (d *trojanDialer) DialUDP",
+                       "func (d *vlessDialer) DialUDPTo", "func (d *vmessDialer) DialUDPTo"):
+            if marker in source:
+                found.add(marker.split("*")[1].split(")")[0].replace("Dialer", ""))
+    return found
+
+
+def check_udp_claim(failures, readme):
+    """The UDP paragraph must match which dialers actually carry datagrams."""
+    implemented = udp_capable_types()
+    missing = UDP_CAPABLE - implemented
+    if missing:
+        failures.append(
+            f"the UDP check expects dialers that no longer implement UDP: {sorted(missing)}")
+        return
+
+    # Both language editions have to name every UDP-capable protocol in their UDP paragraph.
+    paragraphs = [line for line in readme.splitlines()
+                  if "UDP ASSOCIATE" in line and ("出口" in line or "exits" in line)]
+    if not paragraphs:
+        failures.append("README: the UDP coverage paragraph is gone")
+        return
+
+    for paragraph in paragraphs:
+        for protocol in sorted(UDP_CAPABLE):
+            if protocol not in paragraph:
+                failures.append(
+                    f"README: the UDP paragraph does not name {protocol}, which carries UDP")
+        # A stale denial is the failure this check exists for, and it hides inside a
+        # sentence that still names the protocol: "vless and vmess are not implemented"
+        # satisfies a name check while saying the opposite of the truth.
+        #
+        # The denial has to be tied to a protocol name, not merely present in the paragraph:
+        # the same sentence legitimately says lite answers UDP ASSOCIATE with "command not
+        # supported", which is true and about a command, not about a protocol.
+        for protocol in sorted(UDP_CAPABLE):
+            pattern = re.compile(
+                rf"{protocol}[^。.]{{0,24}}(还没做|尚未实现|没实现|not implemented|unimplemented)",
+                re.I)
+            if pattern.search(paragraph):
+                failures.append(
+                    f"README: the UDP paragraph denies {protocol} while its dialer carries UDP")
 
 
 def check_memory_rows(failures, readme):
@@ -134,6 +194,7 @@ def main():
 
     failures = []
     check_memory_rows(failures, readme)
+    check_udp_claim(failures, readme)
 
     # The build table appears once per language. Both have to carry the measured size.
     for label, expected, pattern in [

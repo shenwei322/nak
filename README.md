@@ -86,7 +86,7 @@ lite 的窄 scope 是永久的，不是「暂时不做」：新功能只进 full
 
 `full` 还有一个只读面板：`GET /panel` 返回单个自包含 HTML 页面，列出每个 region 的当前节点、成员数、健康状态、上下行与内存占用，每 3 秒自己刷新。页面不引用任何外部资源——运维网络常常连不到 CDN，一个样式加载失败的仪表盘看起来和内核挂了没区别。所有写端点仍然要 Bearer secret，面板里不放 secret，因为它会被任何能访问这个端口的人看到。
 
-UDP 覆盖到哪一步要说清楚：SOCKS5 `UDP ASSOCIATE` 已通，出口有三条——socks5 节点的 UDP 中继、trojan 的协议内 UDP、以及 `DIRECT` 本机直连，规则同样参与选路。vless 与 vmess 的协议内 UDP 还没做，走这两类节点发 UDP 会失败并在日志里点名原因，而不是把包吞掉。lite 对 `UDP ASSOCIATE` 直接回 `0x07`（command not supported）。
+UDP 覆盖到哪一步要说清楚：SOCKS5 `UDP ASSOCIATE` 已通，出口有五条——`DIRECT` 本机直连、socks5 节点的 UDP 中继、trojan 的协议内 UDP（每包带目标地址），以及 vless 与 vmess 的协议内 UDP（目标写进请求头，每个目标一条隧道）。规则同样参与选路。lite 这两样都不存在：`UDP ASSOCIATE` 直接回 `0x07`（command not supported），协议内 UDP 的代码整个在 `full` 标签下。
 
 ### 📁 目录
 
@@ -279,7 +279,7 @@ The narrow scope is permanent for lite, not deferred: new capabilities only land
 
 `full` also serves a read-only panel: `GET /panel` returns one self-contained HTML page listing each region's current node, member count, health, up/down bytes and memory use, refreshing itself every three seconds. It references nothing external — an operations network often cannot reach a CDN, and an unstyled dashboard looks exactly like a broken kernel. Every write endpoint still demands the bearer secret, and the page carries no secret, because anyone who can reach the port would see it.
 
-How far UDP actually goes: SOCKS5 `UDP ASSOCIATE` works, and the exit can be a socks5 node's datagram relay, trojan's in-protocol UDP, or `DIRECT` from this host, with rules taking part in the choice. Datagrams inside vless and vmess are not implemented yet, so sending UDP through those nodes fails with a named reason in the log rather than swallowing packets. lite answers `UDP ASSOCIATE` with `0x07`, command not supported.
+How far UDP actually goes: SOCKS5 `UDP ASSOCIATE` works, with five exits — `DIRECT` from this host, a socks5 node's datagram relay, trojan's in-protocol UDP (target named per datagram), and vless and vmess in-protocol UDP (target bound into the request header, one tunnel per destination). Rules take part in the choice. lite has none of the in-protocol forms: the code sits entirely behind the `full` tag, and `UDP ASSOCIATE` answers `0x07`, command not supported.
 
 ### 📁 Layout
 
