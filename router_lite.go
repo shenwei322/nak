@@ -16,5 +16,13 @@ func buildRouter(profile *config.Profile, logger *slog.Logger) (socks.Router, er
 	if len(profile.Rules) > 0 {
 		logger.Warn("profile rules are not applied by this build; rebuild with -tags full", "count", len(profile.Rules))
 	}
+	// A dns section is the rule engine's address source: the resolver only exists to give
+	// IP-CIDR rules something to match. Saying so here keeps the promise ADR-010 makes that
+	// lite parses these keys and reports them as unused, rather than dropping them in
+	// silence while the operator assumes their nameservers are being honoured.
+	if profile.DNS.Enable || len(profile.DNS.Nameserver) > 0 {
+		logger.Warn("profile dns is not used by this build; it resolves names for IP-CIDR rules, which need -tags full",
+			"servers", len(profile.DNS.Nameserver))
+	}
 	return nil, nil
 }

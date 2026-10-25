@@ -217,6 +217,13 @@ Each of these was a real way the menu could mislead or break a deployment:
 - **两个 quic-go 同时在依赖树里**：TUIC 用官方的 `quic-go/quic-go`，hysteria2 用 `apernet/quic-go`（fork，只有这个 fork 才有 hysteria 需要的拥塞控制接口）。两者不冲突，但链进 full 构建后体积多出约 2 MB，是单笔最大的依赖成本。lite 完全不链接它们。
 - **quic 传输的测试靠 sing-box 的 `with_quic` 构建标签**：`transport/v2rayquic` 整个包都在该标签下，不带它测试连符号都看不到。CI 因此跑三种组合（无标签 / `full` / `full with_quic`），少跑一种等于这组测试不存在
 - **anytls 靠 `replace` 才能引入**：该库的 `go.mod` 声明 `module anytls`，而仓库在 `github.com/anytls/anytls-go`。`anytls` 首段没有小数点，不是合法模块路径，所以 `go get github.com/anytls/anytls-go` 直接失败。go.mod 里的 `replace anytls => github.com/anytls/anytls-go v0.0.13` 是唯一入口，删掉它构建立刻断。
+- **`_lite.go` 不等于「lite 会编译它」**：`go list -deps .` 才是判据。`resolver` 与 `subscription`
+  两个包在 lite 下完全不在依赖图里，它们的 `_lite.go` 从未被编译进任何产物——删掉后两种构建
+  体积一字节不变。留下的只是错觉。判断某个 `_lite.go` 有没有用，看定义它的函数在无标签文件里
+  有没有调用点，而不是看文件在不在
+- **lite 解析但不消费的键必须告警**：规则、订阅、DNS 三处都有对应 Warn，由
+  `router_lite_test.go` 钉住。ADR-010 对 DNS 许过「启动时告警一次」，此前实现里没有，
+  profile 写了 `dns:` 段会静默——这类承诺要么有测试要么会漂
 - **`mixed-port` 不被读取**：`testdata/e2e.yaml` 里有 `mixed-port: 7890`，但内核从不解析它——
   Clash 兼容 profile 只读本内核用到的键（§1）。所以该端口既不 bind 也不冲突，别指望它
   去改监听端口；监听端口只来自 `listeners` 与 region 组名（ADR-002）
