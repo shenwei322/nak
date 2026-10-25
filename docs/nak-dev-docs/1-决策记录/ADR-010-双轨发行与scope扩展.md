@@ -23,7 +23,7 @@ ADR-001 把 TUN、DNS 拦截、UDP 中继、规则引擎、geo 数据库、进�
 
 | | `lite` | `full` |
 |---|---|---|
-| 产物 | `bin/nak`（默认构建） | `bin/nak-full`（`TAGS=full lite`） |
+| 产物 | `bin/nak`（`./build.sh`） | `bin/nak-full`（`TAGS=full ./build.sh`） |
 | scope | ADR-001 原样：无 TUN、DNS、UDP、规则、geo、进程 | 按批次补齐，见下 |
 | 二进制门槛 | ≤ 9.5 MB | ≤ 40 MB |
 | 空闲 RSS 门槛 | ≤ 22 MB | ≤ 80 MB |
@@ -42,10 +42,10 @@ ADR-001 把 TUN、DNS 拦截、UDP 中继、规则引擎、geo 数据库、进�
 | B1 | Shadowsocks 经典 AEAD（`aes-128/192/256-gcm`、`chacha20-ietf-poly1305`） | **已完成**：与独立实现的服务端半互通，两种 cipher 各有往返测试 |
 | B1b | Shadowsocks 2022 | **完成**：`2022-blake3-*` 走 `sing-shadowsocks` 的 `shadowaead_2022`（BLAKE3 派生、session id、时间戳防重放都由库负责），有真实服务端往返测试与错密码测试。代价 full +0.31 MB |
 | B2 | 规则引擎（domain / domain-suffix / domain-keyword / ip-cidr / geoip 静态表） | **已完成**（除 geoip）：命中规则走指定出站，DIRECT 走本机直连；有反例测试与端到端路由验证 |
-| B3 | UDP 中继（SOCKS5 UDP ASSOCIATE；协议内 UDP over stream） | **部分完成**：ASSOCIATE、socks5 上游、DIRECT 出口、trojan 与 vless 的协议内 UDP 已通；socks5 有真实往返测试，trojan 有逐字节帧测试，vless 走库的 packet tunnel（每个目标一条，`UDPDialerTo`）但**尚无真实服务端端到端验证**；vmess 未做 |
+| B3 | UDP 中继（SOCKS5 UDP ASSOCIATE；协议内 UDP over stream） | **完成**：ASSOCIATE、socks5 上游、DIRECT 出口、trojan 与 vless 的协议内 UDP 已通。socks5 有真实往返测试，trojan 有逐字节帧测试，vless 走库的 packet tunnel（每个目标一条，`UDPDialerTo`），并由 `TestVLESSExchangeUDPWithRealServer` 驱动 `metacubex/sing-vmess` 自己的服务端验证。**vmess 未做**，是唯一缺口 |
 | B4 | DNS 解析与 fake-ip | **解析完成**：按名字查 IP 供 IP-CIDR 匹配，带缓存与上限；支持 DoH（RFC 8484，本地服务端往返验证）。fake-ip 需要 TUN，永久排除 |
 | B5 | 传输 xhttp / splithttp、quic | **两项完成**。xhttp：默认形态（packet-up 上传 + 长连 GET 下载），测试驱动 Xray 自己的 `ListenXH`，其余模式按名拒绝。quic：一条连接复用多条 stream、默认 ALPN `h3`，测试驱动 sing-box 自己的 `v2rayquic` 服务端。代价 full 14.59→14.66 MB，lite 不变。**两项都放 full 而不是 lite**：xhttp 放进 lite 实测 9.57 MB，超出 9500 KiB 预算 296 KiB，而 9.5 MB 是 lite 唯一领先指标；quic 走的是 TUIC/hysteria2 已经付过的那份传输栈 |
-| B6 | 协议 AnyTLS、Hysteria2、SSH | **SSH 完成**：`direct-tcpip` 通道，密码或私钥认证，可选指纹固定；有真实 SSH 服务端往返测试。代价是 full +0.63 MB（协议栈本身）。AnyTLS 与 Hysteria2 未做 |
+| B6 | 协议 AnyTLS、Hysteria2、SSH | **三项完成**。SSH：`direct-tcpip` 通道，密码或私钥认证，可选指纹固定，代价 full +0.63 MB。AnyTLS：`session.NewClient` 复用一条连接开多流，测试驱动 anytls 库自己的 `NewServerSession`。Hysteria2：`hysclient.NewClient`，测试驱动 `apernet/hysteria` 的 `hysserver.NewServer`，另有错密码必须失败的用例；代价 +2.09 MB，是 full 单笔最大的依赖 |
 | B7 | 订阅自动更新、Web 面板 | **完成**：定时拉取、校验、原子替换（lite 不动文件），以及只读面板 `/panel`（自包含 HTML，写操作仍要 secret）；热替换是刻意不做的 |
 | B8 | 限速与配额 | **完成**：按监听器的 `rate-limit`（token bucket，上下行共用一个桶，有配速测试）与 `quota`（累计字节上限，超限以 `0x02` 拒绝新连接，有真实二进制端到端验证）；按节点限速未做 |
 

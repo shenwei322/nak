@@ -3,7 +3,7 @@
 #
 # Two distributions share this script (ADR-010):
 #   ./build.sh            lite, the narrow kernel: ADR-001 scope, ~9.2 MB
-#   TAGS=full ./build.sh  full, lite plus REALITY, h2/grpc, Shadowsocks, ~11.0 MB
+#   TAGS=full ./build.sh  full, every ADR-010 batch, ~14.66 MB
 #
 # The binary is static and built with -trimpath so it runs on the server without
 # matching a glibc version and the build is reproducible.

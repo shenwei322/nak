@@ -22,6 +22,8 @@ import re
 import sys
 
 REPO = os.path.dirname(os.path.abspath(__file__))
+ADR = os.path.join(REPO, "docs", "nak-dev-docs", "1-决策记录",
+                   "ADR-010-双轨发行与scope扩展.md")
 MATRIX = os.path.join(REPO, "docs", "nak-dev-docs", "2-架构设计", "功能差距矩阵.md")
 PROXY = os.path.join(REPO, "proxy", "proxy.go")
 
@@ -113,6 +115,95 @@ def table_shapes():
     return tables
 
 
+def adr_batch_rows():
+    """Parse the B1-B8 completion table out of ADR-010.
+
+    The batch table is the document that says which capabilities are done. It drifted:
+    B3 said VLESS UDP had no real-server verification while TestVLESSExchangeUDPWithRealServer
+    was passing, and B6 said AnyTLS and Hysteria2 were not implemented while both had
+    third-party servers behind their tests. A reader planning a deployment would have
+    concluded two protocols were missing that shipped rounds earlier.
+    """
+    with open(ADR, "r", encoding="utf-8") as handle:
+        text = handle.read()
+    rows = []
+    for line in text.splitlines():
+        match = re.match(r"\| (B\d+b?) \| ([^|]+) \| ([^|]+) \|", line)
+        if match:
+            rows.append({"batch": match.group(1), "content": match.group(2).strip(),
+                         "verdict": match.group(3).strip()})
+    return rows
+
+
+def check_adr_batches(failures):
+    """Cross-check every "not done" claim in the batch table against the tree.
+
+    Only the negative claims are checked, and only where the claim names a capability that
+    leaves a file behind. "vmess UDP is not done" is verifiable by looking for
+    vmess_udp.go; "geoip is not done" is not, because a skipped rule type leaves nothing
+    to find. That asymmetry is why this checks a fixed list rather than trying to read
+    intent out of prose.
+    """
+    rows = adr_batch_rows()
+    if len(rows) < 8:
+        failures.append(f"ADR-010 batch table: parsed {len(rows)} rows, expected at least 8")
+        return
+
+    by_batch = {row["batch"]: row["verdict"] for row in rows}
+
+    # Each entry: the batch, a phrase that must still appear in its verdict, and the file
+    # that proves the capability exists. If the file exists the verdict must not still say
+    # the capability is missing.
+    implemented = [
+        ("B1b", "2022", "proxy/shadowsocks_2022.go"),
+        ("B2", "规则", "proxy/rules.go"),
+        ("B3", "ASSOCIATE", "socks/udp_full.go"),
+        ("B4", "DoH", "resolver/doh.go"),
+        ("B5", "xhttp", "proxy/xhttp.go"),
+        ("B5", "quic", "proxy/quic.go"),
+        ("B6", "AnyTLS", "proxy/anytls.go"),
+        ("B6", "Hysteria2", "proxy/hysteria2.go"),
+        ("B7", "定时拉取", "subscription/subscription_full.go"),
+        ("B8", "quota", "socks/limiter.go"),
+    ]
+
+    for batch, phrase, relative in implemented:
+        verdict = by_batch.get(batch)
+        if verdict is None:
+            failures.append(f"ADR-010 batch table: no row for {batch}")
+            continue
+        path = os.path.join(REPO, relative.replace("/", os.sep))
+        if not os.path.exists(path):
+            failures.append(f"{batch}: the table describes {phrase} but {relative} is gone")
+            continue
+        if phrase not in verdict:
+            failures.append(
+                f"{batch}: {relative} exists, so the verdict has to mention {phrase!r}; "
+                f"it reads {verdict[:60]!r}")
+            continue
+        # Mentioning the name is not enough. The drift this catches said "AnyTLS and
+        # Hysteria2 are not done" while both had third-party servers behind their tests, so
+        # the phrase was present and the claim was still false. What matters is whether the
+        # denial is attached to this capability, not whether the row contains the word
+        # somewhere: B3 says "vmess 未做" and B8 says "按节点限速未做", and both are true.
+        for denial in re.finditer(r"(未做|尚未|还没|not implemented)", verdict):
+            clause = verdict[:denial.start()].rsplit("；", 1)[-1].rsplit("。", 1)[-1]
+            if phrase in clause or phrase.lower() in clause.lower():
+                failures.append(
+                    f"{batch}: {relative} exists but the verdict says {phrase!r} is "
+                    f"{denial.group(1)!r}; the file and the sentence disagree")
+
+    # The negative claims: these must still be named as outstanding. Matched as whole
+    # words, because a substring test finds "vmess" inside "sing-vmess" and concludes the
+    # gap is still documented when the sentence saying so has been deleted.
+    for batch, phrase in [("B3", "vmess"), ("B2", "geoip")]:
+        verdict = by_batch.get(batch, "")
+        if not re.search(rf"(?<![\w/-]){re.escape(phrase)}(?![\w-])", verdict, re.I):
+            failures.append(
+                f"{batch}: the table no longer names {phrase!r} as the outstanding gap; "
+                "either it was done and the row needs rewording, or the gap was lost")
+
+
 def main():
     types = canonical(registered_types())
     rows = matrix_rows()
@@ -169,6 +260,8 @@ def main():
     # The remaining tables describe capabilities with no registry behind them. What can be
     # checked mechanically is that they keep their shape and that no row leaves its
     # explanation blank.
+    check_adr_batches(failures)
+
     tables = table_shapes()
     checked_rows = 0
     for table in tables:
@@ -198,6 +291,7 @@ def main():
         return 1
 
     print(f"PASS: {len(rows)} rows, {len(claimed)} supported types, all consistent with proxy.Build")
+    print(f"      {len(adr_batch_rows())} ADR-010 batches, every verdict matches the tree")
     print(f"      {len(tables)} tables, {checked_rows} rows, every cell count and trailing note intact")
     print("registered: " + ", ".join(sorted(types)))
     return 0
