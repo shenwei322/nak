@@ -58,8 +58,18 @@ listeners:
   - {{name: in-us, type: socks, port: {region_us}, listen: 127.0.0.1, proxy: region-US-7901}}
   - {{name: in-jp, type: socks, port: {region_jp}, listen: 127.0.0.1, proxy: region-JP-7902}}
 
+rule-providers:
+  loopback:
+    type: file
+    behavior: ipcidr
+    path: '{provider_path}'
+
 rules:
-  - IP-CIDR,127.0.0.1/32,region-JP-7902
+  # The target is reached by IP, so a rule-set entry is the only way this route happens: if
+  # the provider is not read the request leaves through the listener's region (upstream-a)
+  # and the assertion below flips. The line is deliberately the first rule, because a
+  # RULE-SET appended after MATCH would never be reached (ADR-011).
+  - RULE-SET,loopback,region-JP-7902
 """
 
 
@@ -117,6 +127,10 @@ def run(binary, label):
 
     profile_dir = pathlib.Path(tempfile.mkdtemp(prefix="nak-rules-"))
     profile_path = profile_dir / "rules.yaml"
+    # The provider file is written next to the profile so the path needs no escaping.
+    provider_path = profile_dir / "loopback.yaml"
+    provider_path.write_text("payload:\n  - '127.0.0.1/32'\n", encoding="utf-8")
+
     profile_path.write_text(
         PROFILE.format(
             controller=CONTROLLER,
@@ -125,6 +139,7 @@ def run(binary, label):
             target=TARGET_PORT,
             region_us=REGION_US,
             region_jp=REGION_JP,
+            provider_path=provider_path.as_posix(),
         ),
         encoding="utf-8",
     )

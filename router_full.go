@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 
@@ -20,12 +21,20 @@ func buildRouter(profile *config.Profile, logger *slog.Logger) (socks.Router, er
 		return nil, nil
 	}
 
-	rules, err := proxy.ParseRules(profile.Rules)
+	// Rule providers are resolved lazily through this closure: ParseRulesWithProviders asks for
+	// one only when the rule list references it, so an unused provider costs nothing at startup.
+	var provider proxy.RuleProvider
+	if len(profile.RuleProviders) > 0 {
+		provider = newRuleProvider(context.Background(), profile.RuleProviders, logger)
+	}
+
+	rules, err := proxy.ParseRulesWithProviders(profile.Rules, provider)
 	if err != nil {
 		return nil, fmt.Errorf("rules: %w", err)
 	}
 	for _, line := range rules.Skipped() {
-		logger.Warn("rule skipped: this build carries no geo database or script host", "rule", line)
+		logger.Warn("rule skipped", "rule", line,
+			"reason", "this build carries no geo database, script host, or reachable rule provider")
 	}
 	if count := len(profile.Rules) - len(rules.Skipped()); count > 0 {
 		logger.Info("rules loaded", "count", count, "skipped", len(rules.Skipped()))

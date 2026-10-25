@@ -41,6 +41,11 @@ type Profile struct {
 	GlobalClientFingerprint string       `yaml:"global-client-fingerprint"`
 	// Rules are Clash rule lines, kept in file order because the first match wins.
 	Rules []string `yaml:"rules"`
+	// RuleProviders declares remote rule lists a RULE-SET line can reference. Parsed in both
+	// builds so lite can report the section rather than pretending the profile said nothing;
+	// only full expands them (ADR-011).
+	RuleProviders map[string]RuleProvider `yaml:"rule-providers"`
+
 	// Subscription records where this profile came from and how often to fetch it
 	// again. It is nak's own section: a Clash profile has nowhere to state its own
 	// source, and a kernel that cannot refresh its node list needs a human to do it.
@@ -311,6 +316,19 @@ type ProxyGroup struct {
 type DNS struct {
 	Enable     bool     `yaml:"enable"`
 	Nameserver []string `yaml:"nameserver"`
+}
+
+// RuleProvider is one entry of Clash's rule-providers section. Type is "http" or "file";
+// Behavior is "domain", "ipcidr" or "classical" — ADR-011 supports the first two and refuses
+// the third by name.
+type RuleProvider struct {
+	Type     string `yaml:"type"`
+	Behavior string `yaml:"behavior"`
+	URL      string `yaml:"url"`
+	// Path is where the fetched list is cached. Empty means memory only: writing files is the
+	// operator's decision, not a directory the kernel picks.
+	Path     string `yaml:"path"`
+	Interval int    `yaml:"interval"`
 }
 
 // Subscription is where the profile came from and how often to ask for it again.

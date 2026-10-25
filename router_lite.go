@@ -20,6 +20,12 @@ func buildRouter(profile *config.Profile, logger *slog.Logger) (socks.Router, er
 	// IP-CIDR rules something to match. Saying so here keeps the promise ADR-010 makes that
 	// lite parses these keys and reports them as unused, rather than dropping them in
 	// silence while the operator assumes their nameservers are being honoured.
+	// Same reasoning as rules and dns: the section is parsed so the operator learns it had no
+	// effect, rather than wondering why a RULE-SET line never matched anything.
+	if len(profile.RuleProviders) > 0 {
+		logger.Warn("profile rule-providers are not fetched by this build; RULE-SET lines need -tags full",
+			"providers", len(profile.RuleProviders))
+	}
 	if profile.DNS.Enable || len(profile.DNS.Nameserver) > 0 {
 		logger.Warn("profile dns is not used by this build; it resolves names for IP-CIDR rules, which need -tags full",
 			"servers", len(profile.DNS.Nameserver))
