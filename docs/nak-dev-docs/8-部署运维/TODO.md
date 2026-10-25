@@ -28,18 +28,14 @@
    剩下的出路没变：找一个公开 VMess 端点（凭据不适合进 CI），或先解决上面的 inbound 绑定问题。
    在那之前，矩阵里「真对端（解码层）」是对当前证据最准确的描述。
 
-2. **部署机口径的 RSS 仍未采**（P2）。`内存足迹.md` 里 19.6 / 29.7 MB 来自部署机
-   `/proc/<pid>/status` 的 `VmRSS`，但那台机器跑的是 **lite**（`nak.service` 的
-   `ExecStart=/opt/nak/nak`）。full 的部署机口径没有数字，矩阵里已按「未测」标注。
-   要补这一格，得在目标主机上装 full 再跑 `scripts/measure-live.sh`。
 
-3. **CI 从未在 GitHub runner 上跑过**（P2）。workflow 有 14 个步骤、覆盖三种构建标签组合，
+2. **CI 从未在 GitHub runner 上跑过**（P2）。workflow 有 15 个步骤、覆盖三种构建标签组合，
    但仓库是私有的，本地没有 `gh`、没有 `GITHUB_TOKEN`，无法读取运行结果。
    静态层面已审计（路径分隔符、`shell=True`、可执行名、端口分段、超时预算），
    但**静态通过不等于 runner 上会通过**。要闭环需要一个有 `actions:read` 的 token，
    或把仓库临时设为公开跑一次。
 
-4. **`v1.0.0` 没有对应的 GitHub Release**（P3）。tag 已推到远端并指向 `7caefc7`，
+3. **`v1.0.0` 没有对应的 GitHub Release**（P3）。tag 已推到远端并指向 `7caefc7`，
    但没有 Release 页面与产物附件。同样卡在缺少 API 权限。
 
 ## 已闭环
@@ -53,6 +49,7 @@
 | ADR-010 的 B6（AnyTLS / Hysteria2） | **已完成** | `proxy/anytls.go` 用 `session.NewClient`，测试驱动 anytls 库的 `NewServerSession`；`proxy/hysteria2.go` 驱动 `apernet/hysteria` 的 `hysserver.NewServer`，另有错密码用例 |
 | 「AnyTLS 留待有真实服务端时再做」（原第 6 条） | **前提不成立，已推翻** | 该库自己就导出 `proxy/session.NewServerSession`，测试一直在用它。`go.mod` 的 `replace anytls => github.com/anytls/anytls-go v0.0.13` 是引入方式，不是障碍 |
 | quota 可观测（P2） | 已完成 | `/traffic` 返回 `listeners` 数组，每项 `port`/`used`/`limit`；无配额时 `limit` 为 0，控制器未接监听器信息时该键整个不出现 |
+| 部署机口径的 RSS 只有 lite（P2） | **两条构建都测了** | 在部署机上用 profile 副本 + 端口移到 287xx 测，生产服务未动（同一 PID，测完 uptime 连续）。lite 12.4 / 13.4 MB，full 17.3 / 18.1 MB，32 并发真实中继 32/32 完成、各 64 KB。**首次测到的是假数字**：该主机连不上公网，直连基线 `000 0`，32 个并发全部拨号失败——改成 `DIRECT` + 本机 origin 才是真转发。两组数字都记进 `内存足迹.md` 并标明不可互比 |
 | VMess 协议内 UDP（原 ADR-010 B3 的唯一缺口） | **已完成** | `proxy/vmess_udp.go` 用 `Client.DialPacketConn`，destination 绑进请求头（每目标一条隧道，`UDPDialerTo`）。验证：Xray 的 `ServerSession.DecodeRequestHeader` 读出 `RequestCommandUDP` 与 `udp:` 前缀的目标；反转「改成 DialConn」测试变红。**同时挖出并修掉一个既有缺陷**：`vless_udp.go` 多写了一个空 datagram，注释称「库会丢弃首次写的 payload」，实际 `PacketConn.Write` 照常写出 payload，而 `DialPacketConn` 已自行 `Write(nil)`，于是每条 vless 隧道前面都多一个零长包。由 `TestVLESSExchangeSendsTheHeaderDatagramThenThePayload` 按 datagram 序列断言暴露；回退修复则该测试红 |
 
 ## 修订记录
@@ -60,3 +57,4 @@
 | 日期 | 变化 |
 |---|---|
 | 2026-10-25 | 重写：原第 4、6 条已被事实推翻（B5/B6 全部完成，AnyTLS 已实现且库自带服务端），第 3 条的数字被后续两轮刷新。活跃项收敛到 4 条，其余进「已闭环」并附证据 |
+| 2026-10-25 | 部署机口径采集完成（lite + full），该条移入已闭环；活跃项收敛到 3 条 |
